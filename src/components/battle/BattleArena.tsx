@@ -74,6 +74,63 @@ const ENEMY = "var(--enemy)";
 // precisa cobrir até o canto, senão aparece o fundo do teatro por baixo.
 const GROUND_PAD = 60;
 
+// Chão PINTADO: mapas top-down do Battle Drones (Apache-2.0) por baixo do terreno
+// vetorial. A geometria de jogo (regiões, rotas, obstáculos) continua mandando; a arte
+// só troca a superfície. `false` volta ao piso vetorial puro.
+const PAINTED_GROUND = true;
+
+interface GroundArt {
+  src: string;
+  /** Tinta que aproxima o mapa da paleta do terreno (cidade = asfalto frio etc.). */
+  tint: string;
+  tintOpacity: number;
+  /** Véu escuro para as camadas de jogo lerem por cima da foto. */
+  veil: number;
+  /** Filtro CSS opcional para aproximar o mapa do clima do terreno. */
+  filter?: string;
+}
+
+const GROUND_ART: Record<string, GroundArt> = {
+  Cidade: {
+    src: "/arenas/proving-grounds.webp",
+    tint: "oklch(0.5 0.01 250)",
+    tintOpacity: 0.18,
+    veil: 0.07,
+    filter: "saturate(0.8)",
+  },
+  Floresta: {
+    src: "/arenas/riverlands.webp",
+    tint: "oklch(0.38 0.06 145)",
+    tintOpacity: 0.1,
+    veil: 0.1,
+  },
+  "Campo aberto": {
+    src: "/arenas/proving-grounds.webp",
+    tint: "oklch(0.5 0.04 95)",
+    tintOpacity: 0.05,
+    veil: 0.06,
+  },
+  Montanha: {
+    src: "/arenas/frostbite.webp",
+    tint: "oklch(0.6 0.02 240)",
+    tintOpacity: 0.06,
+    veil: 0.12,
+  },
+  "Travessia de rio": {
+    src: "/arenas/riverlands.webp",
+    tint: "oklch(0.4 0.05 220)",
+    tintOpacity: 0.1,
+    veil: 0.1,
+  },
+  "Região fortificada": {
+    src: "/arenas/ashlands.webp",
+    tint: "oklch(0.36 0.02 70)",
+    tintOpacity: 0.3,
+    veil: 0.16,
+    filter: "saturate(0.45) brightness(0.9)",
+  },
+};
+
 const sideColor = (s: Side): string => (s === "blue" ? ALLY : ENEMY);
 
 // Cor de UNIFORME das peças (corpo, casco, torre). Mesmo matiz do time, mas
@@ -767,19 +824,51 @@ export function BattleArena({
   // CAMADAS ESTÁTICAS: terreno, relevo, rio, detalhes, rotas, moldura, zonas e obstáculos
   // só mudam com a ARENA. Memorizadas, o React para de remontar centenas de nós a cada
   // quadro — era o maior custo de CPU por frame no teatro de operações.
+  const groundArt = PAINTED_GROUND ? GROUND_ART[arena.terrain] : undefined;
+
   const groundLayer = useMemo(
     () => (
       <>
         {/* Terreno base — cor terrosa por terreno, para cada fase ter cara própria.
           Estende ALÉM do campo para cobrir as folgas que a inclinação expõe: a mesa
           vai de fora a fora da tela, sem "buracos" no fundo. */}
-        <rect
-          x={-GROUND_PAD}
-          y={-GROUND_PAD}
-          width={WORLD_W + GROUND_PAD * 2}
-          height={WORLD_H + GROUND_PAD * 2}
-          fill={ground.base}
-        />
+        {groundArt ? (
+          <>
+            <image
+              href={groundArt.src}
+              x={-GROUND_PAD}
+              y={-GROUND_PAD}
+              width={WORLD_W + GROUND_PAD * 2}
+              height={WORLD_H + GROUND_PAD * 2}
+              preserveAspectRatio="xMidYMid slice"
+              style={groundArt.filter ? { filter: groundArt.filter } : undefined}
+            />
+            <rect
+              x={-GROUND_PAD}
+              y={-GROUND_PAD}
+              width={WORLD_W + GROUND_PAD * 2}
+              height={WORLD_H + GROUND_PAD * 2}
+              fill={groundArt.tint}
+              opacity={groundArt.tintOpacity}
+            />
+            <rect
+              x={-GROUND_PAD}
+              y={-GROUND_PAD}
+              width={WORLD_W + GROUND_PAD * 2}
+              height={WORLD_H + GROUND_PAD * 2}
+              fill="oklch(0 0 0)"
+              opacity={groundArt.veil}
+            />
+          </>
+        ) : (
+          <rect
+            x={-GROUND_PAD}
+            y={-GROUND_PAD}
+            width={WORLD_W + GROUND_PAD * 2}
+            height={WORLD_H + GROUND_PAD * 2}
+            fill={ground.base}
+          />
+        )}
         {/* Iluminação da mesa: quente a noroeste, sombra a sudeste. */}
         <rect
           x={-GROUND_PAD}
@@ -796,7 +885,7 @@ export function BattleArena({
           width={FIELD_W}
           height={FIELD_H}
           fill={ground.accent}
-          opacity="0.5"
+          opacity={groundArt ? 0.12 : 0.5}
         />
         <rect
           x={FIELD_MARGIN_X}
@@ -812,11 +901,15 @@ export function BattleArena({
         <rect x="0" y="0" width={WORLD_W} height={WORLD_H} fill="url(#groundTex)" />
         <rect x="0" y="0" width={WORLD_W} height={WORLD_H} fill="url(#groundGrain)" />
         <rect x="0" y="0" width={WORLD_W} height={WORLD_H} fill="url(#groundDepth)" />
-        {arena.terrain === "Cidade" && <CityStreets ground={ground} />}
+        {arena.terrain === "Cidade" && (
+          <g opacity={groundArt ? 0.35 : 1}>
+            <CityStreets ground={ground} />
+          </g>
+        )}
 
         {/* RELEVO do terreno (montanha/floresta/campo): sombra + realce deslocados
           na direção da luz, com curvas de nível nas elevações. */}
-        <g pointerEvents="none">
+        <g pointerEvents="none" opacity={groundArt ? 0.35 : 1}>
           {terrainRelief(arena.terrain).map((r, i) => (
             <g key={`relief${i}`} transform={`translate(${r.x} ${r.y}) rotate(${r.rot})`}>
               <ellipse
@@ -847,10 +940,12 @@ export function BattleArena({
         </g>
 
         {/* Rio (travessia): atravessa o teatro por baixo das rotas e territórios. */}
-        <RiverGlyph terrain={arena.terrain} />
+        <g opacity={groundArt ? 0.55 : 1}>
+          <RiverGlyph terrain={arena.terrain} />
+        </g>
 
         {/* Detalhes de solo: tufos, pedras e arbustos — identidade de território */}
-        <g>
+        <g opacity={groundArt ? 0.55 : 1}>
           {terrainDetails(arena.terrain).map((d, i) => (
             <TerrainDetailGlyph key={`td${i}`} detail={d} ground={ground} />
           ))}

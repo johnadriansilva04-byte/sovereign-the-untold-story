@@ -39,6 +39,19 @@ export function CreditsScreen() {
               <p className="font-mono text-[10px] uppercase tracking-wider text-primary [@media(min-height:700px)]:text-[11px]">
                 "A cobra vai fumar." — emblema da FEB
               </p>
+              <p className="text-[10px] leading-snug text-muted-foreground/80">
+                Campo de batalha: mapas pintados de{" "}
+                <a
+                  href="https://github.com/simonw/battledrones"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="text-primary underline-offset-2 hover:underline"
+                >
+                  Battle Drones
+                </a>{" "}
+                (Simon Willison), sob licença Apache 2.0. Regras, unidades e interface são do
+                SOVEREIGN.
+              </p>
             </div>
           </Panel>
         </div>
