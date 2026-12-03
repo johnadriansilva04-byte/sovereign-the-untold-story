@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { allCards, cardById, unitsPerDeploy } from "@/game/battle/catalog";
 import { createBattle, deploy, stepBattle } from "@/game/battle/engine";
+import { arenaById } from "@/game/battle/catalog";
 import { buildBattleConfig, defaultNation, missionById } from "@/game/battle/missions";
 import {
   activeSignature,
@@ -76,6 +77,24 @@ describe("efetivo de soldados", () => {
 
     expect(deploy(state, "blue", "inf-fuzileiros", 50, 85)).toBe(false);
     expect(state.blue.command).toBeGreaterThan(0);
+  });
+
+  it("no cerco da ilha, ficar sem soldados encerra a partida mesmo com a base de pé", () => {
+    const state = createBattle(
+      config({
+        arena: arenaById("arena-rio"),
+        victory: "annihilation",
+        troopRules: true,
+        troopPool: 50,
+      }),
+    );
+    state.blue.deployed = 1;
+    state.red.deployed = 1;
+    for (const u of state.blue.units) u.alive = false;
+    state.blue.troops = 0;
+    for (let i = 0; i < 200; i++) stepBattle(state, 0.1);
+    expect(state.outcome).toBe("derrota");
+    expect(state.blue.structuresDestroyed).toBe(0);
   });
 
   it("conquistar território não devolve soldados", () => {

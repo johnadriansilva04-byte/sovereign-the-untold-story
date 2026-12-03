@@ -9,6 +9,7 @@ import { CardArt } from "@/components/battle/CardArt";
 import { DecisionCard } from "@/components/campaign/DecisionCard";
 import { ChancellorScreen } from "@/components/campaign/ChancellorScreen";
 import { BattleScreen } from "@/components/battle/BattleScreen";
+import { ForceReadiness } from "@/components/battle/ForceReadiness";
 import { CollectionScreen } from "@/components/progress/CollectionScreen";
 import { chapters } from "@/game/campaign";
 import { commanders } from "@/game/battle/catalog";
@@ -195,6 +196,7 @@ export function CampaignScreen() {
           difficulty={difficultyById(meta.difficulty).name}
           intro={meta.intro}
           objective={mission?.objectiveText ?? ""}
+          enemyDoctrine={mission?.enemyCountry.doctrine ?? ""}
           owned={ownedCardIds(profile)}
           deck={pendingDeck}
           onChangeDeck={setPendingDeck}
@@ -645,6 +647,17 @@ function CampaignOverview({
   const chosen = currentMeta
     ? decisionOption(currentMeta.id, profile.decisions[currentMeta.id] ?? "")
     : undefined;
+  const rewardBits = currentMeta
+    ? [
+        ...(currentMeta.reward.cards ?? []).map((id) => `Carta · ${cardName(id)}`),
+        ...(currentMeta.reward.accessories ?? []).map(
+          (id) => `Acessório · ${accessoryById(id)?.name ?? id}`,
+        ),
+        ...(currentMeta.reward.techs ?? []).map((id) => `Tecnologia · ${techById(id)?.name ?? id}`),
+        ...(currentMeta.reward.research ? [`+${currentMeta.reward.research} pesquisa`] : []),
+        ...(currentMeta.reward.sovereigns ? [`+${currentMeta.reward.sovereigns} Sovereigns`] : []),
+      ]
+    : [];
 
   const acts = Array.from(new Set(chapters.map((c) => c.act))).map((act) => {
     const all = chapters.filter((c) => c.act === act);
@@ -786,6 +799,21 @@ function CampaignOverview({
                   “{mission.missionNote}”
                 </p>
               )}
+              {rewardBits.length > 0 && (
+                <div className="border-t border-border/60 pt-3">
+                  <p className="label-mono">Recompensa da operação</p>
+                  <div className="mt-1.5 flex flex-wrap gap-1">
+                    {rewardBits.map((r) => (
+                      <span
+                        key={r}
+                        className="border border-primary/40 px-1.5 py-0.5 font-mono text-[9px] uppercase tracking-wider text-primary"
+                      >
+                        + {r}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
               <div className="mt-auto border-t border-border/60 pt-3">
                 <p className="label-mono">Frente de operações</p>
                 <ul className="mt-2 space-y-1.5">
@@ -838,6 +866,7 @@ function CampaignBriefing({
   difficulty,
   intro,
   objective,
+  enemyDoctrine,
   owned,
   deck,
   onChangeDeck,
@@ -855,6 +884,7 @@ function CampaignBriefing({
   difficulty: string;
   intro: string;
   objective: string;
+  enemyDoctrine: string;
   owned: string[];
   deck: string[];
   onChangeDeck: (cards: string[]) => void;
@@ -1035,6 +1065,14 @@ function CampaignBriefing({
                 ))}
               </div>
             </div>
+
+            <ForceReadiness
+              deck={deck}
+              owned={owned}
+              terrain={terrain}
+              enemyDoctrine={enemyDoctrine}
+              onSuggest={onChangeDeck}
+            />
 
             <div className="flex shrink-0 gap-1.5">
               <button

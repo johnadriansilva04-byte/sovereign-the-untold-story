@@ -37,6 +37,7 @@ export function MapScreen() {
     [profile.chapters],
   );
 
+  const currentMission = missionForChapter(availableChapter.id);
   const selectedRelation = relationOf(player.id, selected.id);
   const canEngage =
     selected.id !== player.id && (selectedRelation === "tensão" || selectedRelation === "guerra");
@@ -112,6 +113,32 @@ export function MapScreen() {
           </Panel>
 
           <div className="flex min-h-0 flex-col gap-4 overflow-y-auto pr-1">
+            <Panel
+              title="Operação em curso"
+              action={<span className="label-mono">Cap. {availableChapter.number}</span>}
+            >
+              <h2 className="font-display text-2xl font-black uppercase leading-none">
+                {currentMission?.name ?? "Teatro de operações"}
+              </h2>
+              <p className="mt-1 font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+                {currentMission?.terrain ?? "—"} ·{" "}
+                {Math.round((currentMission?.duration ?? 0) / 60)} min ·{" "}
+                {availableChapter.difficulty}
+              </p>
+              <p className="mt-2 text-sm leading-snug text-foreground/85">
+                {currentMission?.objectiveText ?? availableChapter.intro}
+              </p>
+              <p className="mt-2 border-l-2 border-primary/70 pl-2 font-mono text-[10px] uppercase tracking-wider text-primary">
+                {availableChapter.rewardNote}
+              </p>
+              <button
+                onClick={launchBattle}
+                className="mt-3 w-full bg-primary px-4 py-2 font-mono text-[10px] uppercase tracking-[0.2em] text-primary-foreground transition hover:brightness-110"
+              >
+                Iniciar operação · Cap. {availableChapter.number}
+              </button>
+            </Panel>
+
             <Panel
               title="Dossiê do país"
               action={<span className="label-mono">{selected.flag}</span>}

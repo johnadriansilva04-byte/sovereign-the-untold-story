@@ -10,6 +10,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
 import { GameButton, GameShell, Panel } from "@/components/game/shell";
 import { BattleView } from "@/components/battle/BattleScreen";
+import { ForceReadiness } from "@/components/battle/ForceReadiness";
 import { arenaByTerrain, cardById, commanders } from "@/game/battle/catalog";
 import type { BattleResult, TerrainKind } from "@/game/battle/types";
 import {
@@ -277,6 +278,16 @@ function OnlineMenu({
                 ))}
               </div>
 
+              <div className="mt-2">
+                <ForceReadiness
+                  deck={deck}
+                  owned={owned}
+                  terrain={terrain}
+                  onSuggest={setDeck}
+                  compact
+                />
+              </div>
+
               {pickerOpen && (
                 <div className="mt-2 max-h-60 overflow-y-auto border-t border-border pt-2">
                   <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3 lg:grid-cols-4">
@@ -343,6 +354,11 @@ function OnlineMenu({
               ? "entre abas do mesmo navegador — sem servidor"
               : "Realtime do Supabase, cada um no seu computador"}
           </span>
+          {localOnly && (
+            <span className="border border-ai/50 px-2 py-0.5 font-mono text-[9px] uppercase tracking-wider text-ai">
+              online indisponível: configure VITE_SUPABASE_URL e VITE_SUPABASE_PUBLISHABLE_KEY
+            </span>
+          )}
         </div>
 
         <div className="grid gap-3 sm:grid-cols-2">

@@ -53,6 +53,17 @@ import {
 import type { ChancellorIdentity } from "@/game/battle/chancellor";
 import { ensureSession, pushBattleRecord, pushProfile } from "./sync";
 
+// O jogo é local-first: nenhuma chamada de rede pode segurar a abertura da tela.
+// Se o Supabase não responder em 2,5 s, seguimos com o perfil do localStorage.
+function withTimeout<T>(promise: Promise<T>, fallback: T, ms = 2500): Promise<T> {
+  return Promise.race([
+    promise,
+    new Promise<T>((resolve) => {
+      setTimeout(() => resolve(fallback), ms);
+    }),
+  ]);
+}
+
 // Mensagem usada quando o Supabase não está configurado — offline normal, não é falha.
 const OFFLINE_MESSAGE = "Supabase não configurado.";
 
@@ -137,7 +148,7 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
     setAccount(loadAccount());
     setSession(loadSession());
     void (async () => {
-      const restored = await restoreSession();
+      const restored = await withTimeout(restoreSession(), null);
       if (restored) {
         setSession(restored);
         // O nome de exibição do perfil segue a conta, quando ainda é o padrão.
@@ -147,9 +158,13 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
         profileRef.current = named;
         setProfile(named);
       }
-      const { userId, error } = await ensureSession();
+      const { userId, error } = await withTimeout(ensureSession(), {
+        userId: null,
+        error: "timeout",
+      });
       setLastError(userId || isTransientSyncError(error) ? null : error);
-      setSignedIn(Boolean(userId));
+      // Timeout não derruba a sessão local: o jogo continua no dispositivo.
+      setSignedIn(Boolean(userId || loadSession()));
       if (userId) await pushProfile(profileRef.current);
       setReady(true);
     })();

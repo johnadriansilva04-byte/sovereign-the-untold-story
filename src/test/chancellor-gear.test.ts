@@ -64,6 +64,23 @@ describe("chanceler: identidade do jogador", () => {
     for (const u of CHANCELLOR_UNIFORMS) expect(u.color).toMatch(/^oklch/);
     expect(CHANCELLOR_TRAITS.map((t) => t.id)).toContain(identity.traitId);
   });
+
+  it("cada estilo de comando muda atributos reais do chanceler", () => {
+    const byTrait = Object.fromEntries(
+      CHANCELLOR_TRAITS.map((t) => [
+        t.id,
+        chancellorLoadout({ ...identity, traitId: t.id }, []).mods,
+      ]),
+    );
+    // Estilos diferentes produzem loadouts diferentes — não são só texto.
+    const signatures = new Set(CHANCELLOR_TRAITS.map((t) => JSON.stringify(byTrait[t.id])));
+    expect(signatures.size).toBe(CHANCELLOR_TRAITS.length);
+    expect(byTrait["metodico"]!.range).toBe(2);
+    expect(byTrait["impetuoso"]!.speed).toBeGreaterThan(0);
+    expect(byTrait["prudente"]!.hp).toBeGreaterThan(0);
+    expect(byTrait["tecnico"]!.cooldown).toBeLessThan(0);
+    expect(byTrait["insurgente"]!.hp).toBeGreaterThan(0);
+  });
 });
 
 describe("chanceler: equipamento", () => {

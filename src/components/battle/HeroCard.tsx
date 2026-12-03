@@ -59,32 +59,30 @@ export function HeroCard({ state, localSide }: { state: BattleState; localSide: 
   return (
     <div
       data-testid="hero-card"
-      className="hud-panel hud-corners w-44 p-2 sm:w-48"
+      className="hud-panel hud-corners w-32 p-1.5 sm:w-36"
       aria-label="Chanceler em campo"
+      title={bio}
     >
-      <div className="flex items-center gap-2">
+      <div className="flex items-center gap-1.5">
         <div className="relative shrink-0 overflow-hidden border border-border/80">
-          <ChancellorBust uniform={uniform} dead={dead} />
+          <ChancellorBust uniform={uniform} dead={dead} className="h-9 w-9" />
           {dead && (
-            <span className="absolute inset-0 flex items-center justify-center bg-background/70 font-mono text-[8px] uppercase tracking-wider text-destructive">
+            <span className="absolute inset-0 flex items-center justify-center bg-background/70 font-mono text-[7px] uppercase tracking-wider text-destructive">
               ✕
             </span>
           )}
         </div>
-        <div className="min-w-0">
-          <p className="font-mono text-[8px] uppercase tracking-[0.22em] text-primary">
+        <div className="min-w-0 flex-1">
+          <p className="font-mono text-[7px] uppercase tracking-[0.18em] text-primary">
             {own ? "Seu chanceler" : "Chanceler inimigo"}
           </p>
-          <p
-            className="truncate font-display text-sm font-bold uppercase leading-tight"
-            title={bio}
-          >
+          <p className="truncate font-display text-[11px] font-bold uppercase leading-tight">
             {heroName}
           </p>
-          <p className="flex items-center gap-1 font-mono text-[9px] uppercase tracking-wider">
-            <span className="text-muted-foreground">{trait}</span>
+          <p className="flex items-center gap-1 font-mono text-[8px] uppercase tracking-wider">
+            <span className="truncate text-muted-foreground">{trait}</span>
             <span className="text-border">·</span>
-            <span className={cn(tone)}>{label}</span>
+            <span className={cn("shrink-0", tone)}>{label}</span>
           </p>
         </div>
       </div>
@@ -92,8 +90,8 @@ export function HeroCard({ state, localSide }: { state: BattleState; localSide: 
       {/* Fora de campo (cativo, preso ou abatido) não há vida para medir: mostrar 0%
           faria parecer que ele está morto. A barra só aparece com o personagem em campo. */}
       {unit && (
-        <>
-          <div className="mt-1.5 h-1.5 w-full overflow-hidden border border-border bg-muted">
+        <div className="mt-1 flex items-center gap-1">
+          <div className="h-1 flex-1 overflow-hidden border border-border bg-muted">
             <div
               className={cn(
                 "h-full transition-[width] duration-200",
@@ -102,28 +100,11 @@ export function HeroCard({ state, localSide }: { state: BattleState; localSide: 
               style={{ width: `${pct}%` }}
             />
           </div>
-          <div className="mt-0.5 flex items-center justify-between font-mono text-[8px] uppercase tracking-wider text-muted-foreground">
-            <span>Vida</span>
-            <span className="tabular-nums">{Math.round(pct)}%</span>
-          </div>
-        </>
+          <span className="font-mono text-[7px] tabular-nums text-muted-foreground">
+            {Math.round(pct)}%
+          </span>
+        </div>
       )}
-      {own && hero.state === "livre" && (
-        <p className="mt-1 border-t border-border/60 pt-1 font-mono text-[8px] uppercase tracking-wider text-muted-foreground">
-          Setas / analógico · comando direto
-        </p>
-      )}
-      {!own && hero.state === "livre" && (
-        <p className="mt-1 border-t border-border/60 pt-1 font-mono text-[8px] uppercase tracking-wider text-muted-foreground">
-          Cerque e use ⛓ Capturar
-        </p>
-      )}
-      {loadout?.weaponName && (
-        <p className="mt-1 truncate font-mono text-[8px] uppercase tracking-wider text-primary/90">
-          {loadout.weaponName}
-        </p>
-      )}
-      <p className="mt-1 line-clamp-2 text-[10px] leading-snug text-muted-foreground/90">{bio}</p>
     </div>
   );
 }

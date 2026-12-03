@@ -71,23 +71,28 @@ export function ChancellorScreen({
   };
 
   return (
-    <div className="relative h-full w-full overflow-y-auto">
+    <div
+      className={cn(
+        "relative h-full w-full",
+        mode === "armory" ? "overflow-y-auto" : "overflow-y-auto lg:overflow-hidden",
+      )}
+    >
       <CampaignBackdrop />
-      <div className="relative z-10 mx-auto flex w-full max-w-5xl flex-col gap-4 px-4 py-6">
-        <header className="flex flex-wrap items-end justify-between gap-2">
-          <div>
+      <div className="relative z-10 mx-auto flex h-full min-h-0 w-full max-w-6xl flex-col px-4 py-4">
+        <header className="flex shrink-0 flex-wrap items-end justify-between gap-3 border-b border-border/60 pb-2.5">
+          <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
             <p className="label-mono text-primary">
               {mode === "create" ? "Formação de comando" : "Chanceler em campo"}
             </p>
-            <h1 className="font-display text-3xl font-black uppercase leading-none sm:text-4xl">
-              {mode === "create" ? "Quem comanda é você" : "Seu chanceler"}
+            <h1 className="font-display text-2xl font-black uppercase leading-none sm:text-3xl">
+              {mode === "create" ? "Quem comanda" : "Seu chanceler"}
             </h1>
-            <p className="mt-1 max-w-xl text-sm text-muted-foreground">
-              {mode === "create"
-                ? "O chanceler é a única peça que decide a guerra: se ele cai, a operação está perdida. Escolha o nome, o uniforme e a forma de comandar."
-                : "Case o equipamento com o seu jeito de jogar. Cada peça muda os atributos do chanceler de verdade."}
-            </p>
           </div>
+          <p className="hidden max-w-md text-[11px] leading-snug text-muted-foreground md:block">
+            {mode === "create"
+              ? "O chanceler decide a guerra. O estilo muda os atributos dele em campo."
+              : "Case o equipamento com o seu jeito de jogar."}
+          </p>
           {mode === "armory" && (
             <button
               onClick={onExit}
@@ -98,14 +103,14 @@ export function ChancellorScreen({
           )}
         </header>
 
-        <div className="grid gap-4 lg:grid-cols-[minmax(0,18rem)_minmax(0,1fr)]">
+        <div className="mt-3 grid min-h-0 flex-1 gap-3 lg:grid-cols-[16.5rem_minmax(0,1fr)]">
           {/* RETRATO / FICHA */}
-          <aside className="hud-panel hud-corners flex flex-col gap-3 self-start p-3">
-            <div className="flex items-center gap-3">
+          <aside className="hud-panel hud-corners flex flex-col gap-2.5 self-start p-3">
+            <div className="flex items-start gap-3">
               <div className="shrink-0 border border-border/80">
-                <ChancellorBust uniform={uniform.color} className="h-20 w-20" />
+                <ChancellorBust uniform={uniform.color} className="h-24 w-24" />
               </div>
-              <div className="min-w-0">
+              <div className="min-w-0 flex-1">
                 <p className="font-mono text-[9px] uppercase tracking-[0.22em] text-primary">
                   Seu chanceler
                 </p>
@@ -115,40 +120,45 @@ export function ChancellorScreen({
                 <p className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
                   {trait.name} · {uniform.name}
                 </p>
+                <div className="mt-2 flex flex-wrap gap-1">
+                  <StatChip label="Passo" value={decimal(speed)} />
+                  <StatChip label="Vida" value={Math.round(hp).toLocaleString("pt-BR")} />
+                  <StatChip
+                    label="Alcance"
+                    value={decimal(base.range + (loadout.mods.range ?? 0))}
+                  />
+                </div>
               </div>
             </div>
-            <p className="text-[11px] leading-snug text-muted-foreground">
-              {draft.bio || trait.bio}
-            </p>
 
             <div className="border-t border-border/60 pt-2">
               <p className="font-mono text-[9px] uppercase tracking-[0.2em] text-muted-foreground">
-                Em campo
+                Estilo · {trait.name}
               </p>
-              <ul className="mt-1 space-y-0.5">
-                <Stat label="Arma" value={loadout.weaponName ?? "Fuzil de dotação"} />
-                <Stat label="Passo" value={decimal(speed)} />
-                <Stat label="Vida" value={Math.round(hp).toLocaleString("pt-BR")} />
-                {extras.map((line) => (
-                  <li key={line} className="font-mono text-[10px] uppercase text-fact">
-                    {line}
-                  </li>
-                ))}
-              </ul>
+              <p className="mt-0.5 font-mono text-[10px] uppercase leading-snug text-fact">
+                {describeMods(trait.mods).join(" · ")}
+              </p>
+              <p className="mt-1 line-clamp-2 text-[11px] leading-snug text-muted-foreground">
+                {trait.bio}
+              </p>
+            </div>
+
+            <div className="mt-auto flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-2 font-mono text-[9px] uppercase tracking-wider text-muted-foreground">
+              <span className="truncate">{loadout.weaponName ?? "Fuzil de dotação"}</span>
+              {extras.length > 0 && <span className="text-fact">{extras.join(" · ")}</span>}
             </div>
           </aside>
 
           {/* FORMULÁRIO / ACERVO */}
-          <div className="flex flex-col gap-4">
+          <div className="flex min-h-0 flex-col gap-3">
             {!editing && (
-              <section className="hud-panel hud-corners flex flex-wrap items-center justify-between gap-2 p-3">
+              <section className="hud-panel hud-corners flex flex-wrap items-center justify-between gap-2 p-2.5">
                 <p className="text-[11px] leading-snug text-muted-foreground">
-                  Nome, uniforme e estilo de comando definem como o seu chanceler aparece no campo e
-                  no relatório da operação.
+                  {trait.name} · {uniform.name} · {loadout.weaponName ?? "Fuzil de dotação"}
                 </p>
                 <button
                   onClick={() => setEditing(true)}
-                  className="border border-border px-4 py-2 font-mono text-[10px] uppercase tracking-[0.18em] text-muted-foreground transition hover:border-primary hover:text-primary"
+                  className="border border-border px-4 py-1.5 font-mono text-[10px] uppercase tracking-[0.18em] text-muted-foreground transition hover:border-primary hover:text-primary"
                 >
                   Editar identidade
                 </button>
@@ -156,83 +166,97 @@ export function ChancellorScreen({
             )}
 
             {editing && (
-              <section className="hud-panel hud-corners flex flex-col gap-3 p-3">
-                <label className="font-mono text-[10px] uppercase tracking-[0.2em] text-muted-foreground">
-                  Nome de guerra
-                </label>
-                <input
-                  value={draft.name}
-                  onChange={(e) => setDraft({ ...draft, name: e.target.value.slice(0, 22) })}
-                  maxLength={22}
-                  placeholder="Como a tropa vai te chamar"
-                  className="w-full border border-border bg-background/70 px-3 py-2 font-display text-lg uppercase tracking-wide text-foreground outline-none focus:border-primary"
-                />
-
-                <p className="font-mono text-[10px] uppercase tracking-[0.2em] text-muted-foreground">
-                  Uniforme
-                </p>
-                <div className="flex flex-wrap gap-2">
-                  {CHANCELLOR_UNIFORMS.map((u) => (
-                    <button
-                      key={u.id}
-                      onClick={() => setDraft({ ...draft, uniformId: u.id })}
-                      className={cn(
-                        "flex items-center gap-2 border px-2 py-1 font-mono text-[10px] uppercase tracking-wider transition",
-                        draft.uniformId === u.id
-                          ? "border-primary text-foreground"
-                          : "border-border text-muted-foreground hover:border-primary/60",
-                      )}
-                    >
-                      <span
-                        className="inline-block h-3 w-3 border border-black/40"
-                        style={{ background: u.color }}
-                      />
-                      {u.name}
-                    </button>
-                  ))}
+              <section className="hud-panel hud-corners flex min-h-0 flex-col gap-2.5 p-3">
+                <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
+                  <label className="min-w-0">
+                    <span className="font-mono text-[9px] uppercase tracking-[0.2em] text-muted-foreground">
+                      Nome de guerra
+                    </span>
+                    <input
+                      value={draft.name}
+                      onChange={(e) => setDraft({ ...draft, name: e.target.value.slice(0, 22) })}
+                      maxLength={22}
+                      placeholder="Como a tropa vai te chamar"
+                      className="mt-1 w-full border border-border bg-background/70 px-2.5 py-1.5 font-display text-base uppercase tracking-wide text-foreground outline-none focus:border-primary"
+                    />
+                  </label>
+                  <div>
+                    <span className="font-mono text-[9px] uppercase tracking-[0.2em] text-muted-foreground">
+                      Uniforme
+                    </span>
+                    <div className="mt-1 flex flex-wrap gap-1">
+                      {CHANCELLOR_UNIFORMS.map((u) => (
+                        <button
+                          key={u.id}
+                          onClick={() => setDraft({ ...draft, uniformId: u.id })}
+                          className={cn(
+                            "flex items-center gap-1 border px-1.5 py-1 font-mono text-[9px] uppercase tracking-wider transition",
+                            draft.uniformId === u.id
+                              ? "border-primary text-foreground"
+                              : "border-border text-muted-foreground hover:border-primary/60",
+                          )}
+                        >
+                          <span
+                            className="inline-block h-2.5 w-2.5 border border-black/40"
+                            style={{ background: u.color }}
+                          />
+                          {u.name}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
                 </div>
 
-                <p className="font-mono text-[10px] uppercase tracking-[0.2em] text-muted-foreground">
-                  Estilo de comando
-                </p>
-                <div className="grid gap-2 sm:grid-cols-2">
-                  {CHANCELLOR_TRAITS.map((t) => (
-                    <button
-                      key={t.id}
-                      onClick={() =>
-                        setDraft({
-                          ...draft,
-                          traitId: t.id,
-                          bio: t.id === draft.traitId ? draft.bio : t.bio,
-                        })
-                      }
-                      className={cn(
-                        "border p-2 text-left transition",
-                        draft.traitId === t.id
-                          ? "border-primary bg-primary/10"
-                          : "border-border hover:border-primary/60",
-                      )}
-                    >
-                      <p className="font-display text-sm font-bold uppercase">{t.name}</p>
-                      <p className="mt-0.5 text-[11px] leading-snug text-muted-foreground">
-                        {t.bio}
-                      </p>
-                    </button>
-                  ))}
+                <div className="border-t border-border/60 pt-2">
+                  <div className="flex items-baseline justify-between gap-2">
+                    <span className="font-mono text-[9px] uppercase tracking-[0.2em] text-muted-foreground">
+                      Estilo de comando
+                    </span>
+                    <span className="font-mono text-[9px] uppercase tracking-wider text-primary/80">
+                      muda os atributos em campo
+                    </span>
+                  </div>
+                  <div className="mt-1.5 grid gap-1.5 sm:grid-cols-2 xl:grid-cols-3">
+                    {CHANCELLOR_TRAITS.map((t) => {
+                      const active = draft.traitId === t.id;
+                      return (
+                        <button
+                          key={t.id}
+                          onClick={() =>
+                            setDraft({
+                              ...draft,
+                              traitId: t.id,
+                              bio: t.id === draft.traitId ? draft.bio : t.bio,
+                            })
+                          }
+                          className={cn(
+                            "border p-2 text-left transition",
+                            active
+                              ? "border-primary bg-primary/10"
+                              : "border-border hover:border-primary/60",
+                          )}
+                        >
+                          <span className="flex items-center justify-between gap-2">
+                            <span className="font-display text-xs font-bold uppercase leading-none">
+                              {t.name}
+                            </span>
+                            <span
+                              className={cn("h-1.5 w-1.5", active ? "bg-primary" : "bg-border")}
+                            />
+                          </span>
+                          <span className="mt-1 block font-mono text-[9px] uppercase leading-snug text-fact">
+                            {describeMods(t.mods).join(" · ")}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <p className="mt-1.5 line-clamp-2 text-[11px] leading-snug text-muted-foreground">
+                    {trait.bio}
+                  </p>
                 </div>
 
-                <label className="font-mono text-[10px] uppercase tracking-[0.2em] text-muted-foreground">
-                  Sua frase de comando (opcional)
-                </label>
-                <textarea
-                  value={draft.bio}
-                  onChange={(e) => setDraft({ ...draft, bio: e.target.value.slice(0, 160) })}
-                  rows={2}
-                  placeholder={trait.bio}
-                  className="w-full resize-none border border-border bg-background/70 px-3 py-2 text-[12px] leading-snug text-foreground outline-none focus:border-primary"
-                />
-
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="mt-auto flex flex-wrap items-center gap-2 border-t border-border/60 pt-2">
                   <button
                     onClick={save}
                     disabled={!draft.name.trim()}
@@ -240,6 +264,16 @@ export function ChancellorScreen({
                   >
                     {mode === "create" ? "Assumir o comando" : "Salvar chanceler"}
                   </button>
+                  {mode === "create" && (
+                    <button
+                      onClick={() => {
+                        setDraft(defaultIdentity());
+                      }}
+                      className="border border-border px-4 py-2 font-mono text-[10px] uppercase tracking-wider text-muted-foreground transition hover:text-foreground"
+                    >
+                      Padrão
+                    </button>
+                  )}
                   {mode === "armory" && (
                     <button
                       onClick={() => {
@@ -249,16 +283,6 @@ export function ChancellorScreen({
                       className="border border-border px-4 py-2 font-mono text-[10px] uppercase tracking-wider text-muted-foreground transition hover:text-foreground"
                     >
                       Cancelar
-                    </button>
-                  )}
-                  {mode === "create" && (
-                    <button
-                      onClick={() => {
-                        setDraft(defaultIdentity());
-                      }}
-                      className="border border-border px-4 py-2 font-mono text-[10px] uppercase tracking-wider text-muted-foreground transition hover:text-foreground"
-                    >
-                      Padrão
                     </button>
                   )}
                 </div>
@@ -288,6 +312,15 @@ export function ChancellorScreen({
         </div>
       </div>
     </div>
+  );
+}
+
+function StatChip({ label, value }: { label: string; value: string }) {
+  return (
+    <span className="border border-border/70 bg-background/40 px-1.5 py-0.5 font-mono text-[9px] uppercase tracking-wider">
+      <span className="text-muted-foreground">{label}</span>{" "}
+      <b className="text-foreground">{value}</b>
+    </span>
   );
 }
 

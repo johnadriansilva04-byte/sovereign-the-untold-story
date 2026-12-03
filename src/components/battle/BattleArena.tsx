@@ -26,6 +26,7 @@ import {
   WORLD_H,
   WORLD_W,
   type Camera,
+  type CameraView,
 } from "@/game/battle/world";
 import type {
   BattleState,
@@ -39,6 +40,7 @@ import type {
   Structure,
   Territory,
   VisualEffect,
+  WaterBand,
 } from "@/game/battle/types";
 
 interface Props {
@@ -62,6 +64,12 @@ interface Props {
   destination: { x: number; y: number } | null;
   onPickOrigin: (structureId: string) => void;
   onPickDestination: (x: number, y: number, target?: DeployTarget) => void;
+  /** Câmera: mesa inclinada (padrão) ou vista aérea, sem achatamento do mapa. */
+  view?: CameraView;
+  /** Cancela a operação de cartas quando o jogador clica numa unidade aliada. */
+  onCancelOperation?: () => void;
+  /** Arrastar uma carta do dock e soltar no mapa envia uma unidade para o ponto. */
+  onDropCard?: (cardId: string, x: number, y: number, target?: DeployTarget) => void;
 }
 
 // Cores de EQUIPE na cor CHEIA: usadas nas zonas do terreno, no anel de seleção e na
@@ -92,38 +100,38 @@ interface GroundArt {
 
 const GROUND_ART: Record<string, GroundArt> = {
   Cidade: {
-    src: "/arenas/proving-grounds.webp",
+    src: "/arenas/proving-grounds.webp?v=2",
     tint: "oklch(0.5 0.01 250)",
     tintOpacity: 0.18,
     veil: 0.07,
     filter: "saturate(0.8)",
   },
   Floresta: {
-    src: "/arenas/riverlands.webp",
+    src: "/arenas/riverlands.webp?v=2",
     tint: "oklch(0.38 0.06 145)",
     tintOpacity: 0.1,
     veil: 0.1,
   },
   "Campo aberto": {
-    src: "/arenas/proving-grounds.webp",
+    src: "/arenas/proving-grounds.webp?v=2",
     tint: "oklch(0.5 0.04 95)",
     tintOpacity: 0.05,
     veil: 0.06,
   },
   Montanha: {
-    src: "/arenas/frostbite.webp",
+    src: "/arenas/frostbite.webp?v=2",
     tint: "oklch(0.6 0.02 240)",
     tintOpacity: 0.06,
     veil: 0.12,
   },
   "Travessia de rio": {
-    src: "/arenas/riverlands.webp",
+    src: "/arenas/riverlands.webp?v=2",
     tint: "oklch(0.4 0.05 220)",
     tintOpacity: 0.1,
     veil: 0.1,
   },
   "Região fortificada": {
-    src: "/arenas/ashlands.webp",
+    src: "/arenas/ashlands.webp?v=2",
     tint: "oklch(0.36 0.02 70)",
     tintOpacity: 0.3,
     veil: 0.16,
@@ -417,6 +425,146 @@ function terrainRelief(terrain: string): Relief[] {
 
 // Rio: só nas travessias. Uma faixa sinuosa com margens de areia e veios claros dá a
 // leitura de água corrente sem virar um bloco azul chapado.
+function WaterBandGlyph({ band }: { band: WaterBand }) {
+  const [x1, y1] = band.from;
+  const [x2, y2] = band.to;
+  const vertical = Math.abs(y2 - y1) >= Math.abs(x2 - x1);
+  const len = Math.hypot(x2 - x1, y2 - y1);
+  return (
+    <g pointerEvents="none">
+      {/* margem de areia + lâmina d'água */}
+      <line
+        x1={x1}
+        y1={y1}
+        x2={x2}
+        y2={y2}
+        stroke="oklch(0.62 0.05 88)"
+        strokeWidth={band.width + 4}
+        strokeLinecap="round"
+        opacity="0.5"
+      />
+      <line
+        x1={x1}
+        y1={y1}
+        x2={x2}
+        y2={y2}
+        stroke="oklch(0.3 0.06 232)"
+        strokeWidth={band.width}
+        strokeLinecap="round"
+      />
+      <line
+        x1={x1}
+        y1={y1}
+        x2={x2}
+        y2={y2}
+        stroke="oklch(0.42 0.08 220)"
+        strokeWidth={band.width * 0.66}
+        strokeLinecap="round"
+      />
+      {/* correnteza: linhas finas ao longo do eixo do rio */}
+      {Array.from({ length: 7 }).map((_, i) => {
+        const t = (i + 0.5) / 7;
+        const cx = x1 + (x2 - x1) * t;
+        const cy = y1 + (y2 - y1) * t;
+        const off = (i % 2 === 0 ? 1 : -1) * band.width * 0.18;
+        return (
+          <line
+            key={`flow${i}`}
+            x1={vertical ? cx + off : cx - len * 0.04}
+            y1={vertical ? cy - len * 0.04 : cy + off}
+            x2={vertical ? cx + off : cx + len * 0.04}
+            y2={vertical ? cy + len * 0.04 : cy + off}
+            stroke="oklch(0.7 0.08 205)"
+            strokeWidth="0.5"
+            strokeDasharray="3 5"
+            opacity="0.45"
+          />
+        );
+      })}
+      {band.bridges.map((b, i) => {
+        const planks = 7;
+        return (
+          <g key={`bridge${i}`}>
+            <rect
+              x={b.x}
+              y={b.y}
+              width={b.w}
+              height={b.h}
+              fill="oklch(0.34 0.03 72)"
+              stroke="oklch(0.12 0.01 70)"
+              strokeWidth="0.45"
+            />
+            {Array.from({ length: planks }).map((_, p) => {
+              const t = (p + 1) / (planks + 1);
+              return vertical ? (
+                <line
+                  key={`plank${p}`}
+                  x1={b.x + b.w * t}
+                  y1={b.y + 0.4}
+                  x2={b.x + b.w * t}
+                  y2={b.y + b.h - 0.4}
+                  stroke="oklch(0.46 0.035 68)"
+                  strokeWidth="0.32"
+                />
+              ) : (
+                <line
+                  key={`plank${p}`}
+                  x1={b.x + 0.4}
+                  y1={b.y + b.h * t}
+                  x2={b.x + b.w - 0.4}
+                  y2={b.y + b.h * t}
+                  stroke="oklch(0.46 0.035 68)"
+                  strokeWidth="0.32"
+                />
+              );
+            })}
+            {/* guarda-corpo nas duas bordas do tabuleiro */}
+            {vertical ? (
+              <>
+                <line
+                  x1={b.x}
+                  y1={b.y + 0.6}
+                  x2={b.x + b.w}
+                  y2={b.y + 0.6}
+                  stroke="oklch(0.16 0.01 70)"
+                  strokeWidth="0.5"
+                />
+                <line
+                  x1={b.x}
+                  y1={b.y + b.h - 0.6}
+                  x2={b.x + b.w}
+                  y2={b.y + b.h - 0.6}
+                  stroke="oklch(0.16 0.01 70)"
+                  strokeWidth="0.5"
+                />
+              </>
+            ) : (
+              <>
+                <line
+                  x1={b.x + 0.6}
+                  y1={b.y}
+                  x2={b.x + 0.6}
+                  y2={b.y + b.h}
+                  stroke="oklch(0.16 0.01 70)"
+                  strokeWidth="0.5"
+                />
+                <line
+                  x1={b.x + b.w - 0.6}
+                  y1={b.y}
+                  x2={b.x + b.w - 0.6}
+                  y2={b.y + b.h}
+                  stroke="oklch(0.16 0.01 70)"
+                  strokeWidth="0.5"
+                />
+              </>
+            )}
+          </g>
+        );
+      })}
+    </g>
+  );
+}
+
 function RiverGlyph({ terrain }: { terrain: string }) {
   if (terrain !== "Travessia de rio") return null;
   const y0 = WORLD_H * 0.68;
@@ -572,6 +720,9 @@ export function BattleArena({
   destination,
   onPickOrigin,
   onPickDestination,
+  view = "table",
+  onCancelOperation,
+  onDropCard,
 }: Props) {
   const svgRef = useRef<SVGSVGElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
@@ -608,7 +759,7 @@ export function BattleArena({
   // Sem medida (SSR/jsdom) cai num palco padrão 16:9 — o mesmo encaixe do navegador.
   const stageW = stageSize?.w ?? 960;
   const stageH = stageSize?.h ?? 540;
-  const cam: Camera = cameraFor(stageW, stageH);
+  const cam: Camera = cameraFor(stageW, stageH, view);
   const arena = state.config.arena;
   const ground = GROUND_BY_TERRAIN[arena.terrain] ?? DEFAULT_GROUND;
   // REGIÕES TERRITORIAIS: cada ponto de expansão vira uma ÁREA COMPLETA (polígono de
@@ -636,7 +787,7 @@ export function BattleArena({
     const rect = stageRect();
     if (!rect || rect.width === 0 || rect.height === 0) return null;
     // A medida real do palco pode diferir da última observada; usa a atual para a câmera.
-    const live = cameraFor(rect.width, rect.height);
+    const live = cameraFor(rect.width, rect.height, view);
     return stageToWorld(live, clientX - rect.left, clientY - rect.top);
   };
 
@@ -647,6 +798,15 @@ export function BattleArena({
     // define; depois disso todo toque no mapa é o DESTINO da tropa. Trocar de origem é
     // pelo painel numerado (ou teclas 1-6), não por um toque acidental no mapa.
     if (operationActive) {
+      // Clicar numa unidade ALIADA cancela a operação e a seleciona: o envio por toque
+      // no mapa é rápido demais para também servir de inspeção — sem isto, qualquer
+      // clique perto de um soldado disparava a tropa sem o jogador querer.
+      const allyId = pickAllyUnit(coords.x, coords.y);
+      if (allyId) {
+        onCancelOperation?.();
+        onSelectUnit(allyId === selectedUnitId ? null : allyId);
+        return;
+      }
       if (!originId) {
         const base = pickLaunchBase(coords.x, coords.y);
         if (base) {
@@ -719,7 +879,7 @@ export function BattleArena({
     let unitsPerPixel = 1;
     const rect = stageRect();
     if (rect && rect.width > 0 && rect.height > 0) {
-      unitsPerPixel = 1 / cameraScale(cameraFor(rect.width, rect.height));
+      unitsPerPixel = 1 / cameraScale(cameraFor(rect.width, rect.height, view));
     }
     const tolerance = Math.max(14 * unitsPerPixel, 3.2);
     let best: { id: string; d: number } | null = null;
@@ -939,9 +1099,14 @@ export function BattleArena({
           ))}
         </g>
 
-        {/* Rio (travessia): atravessa o teatro por baixo das rotas e territórios. */}
-        <g opacity={groundArt ? 0.55 : 1}>
-          <RiverGlyph terrain={arena.terrain} />
+        {/* ÁGUA: o rio corta o teatro e só as pontes deixam passar. Desenhado por
+            baixo das rotas/territórios, com os tabuleiros por cima da lâmina. */}
+        <g opacity={groundArt ? 0.9 : 1}>
+          {arena.water?.length ? (
+            arena.water.map((w) => <WaterBandGlyph key={w.id} band={w} />)
+          ) : (
+            <RiverGlyph terrain={arena.terrain} />
+          )}
         </g>
 
         {/* Detalhes de solo: tufos, pedras e arbustos — identidade de território */}
@@ -999,8 +1164,8 @@ export function BattleArena({
           width={WORLD_W - 1.8}
           height={WORLD_H - 1.8}
           fill="none"
-          stroke="oklch(1 0 0 / 0.28)"
-          strokeWidth="0.7"
+          stroke="oklch(0.66 0.05 82 / 0.24)"
+          strokeWidth="0.6"
         />
         <rect
           x="2"
@@ -1008,7 +1173,7 @@ export function BattleArena({
           width={WORLD_W - 4}
           height={WORLD_H - 4}
           fill="none"
-          stroke="oklch(0 0 0 / 0.25)"
+          stroke="oklch(0 0 0 / 0.3)"
           strokeWidth="0.3"
         />
 
@@ -1019,8 +1184,8 @@ export function BattleArena({
           y1="0"
           x2="0"
           y2={WORLD_H}
-          stroke="oklch(0 0 0 / 0.22)"
-          strokeWidth="0.35"
+          stroke="oklch(0 0 0 / 0.14)"
+          strokeWidth="0.3"
           strokeDasharray="2 2"
         />
         <line
@@ -1028,8 +1193,8 @@ export function BattleArena({
           y1="0"
           x2={-0.4}
           y2={WORLD_H}
-          stroke="oklch(1 0 0 / 0.1)"
-          strokeWidth="0.25"
+          stroke="oklch(0.7 0.04 82 / 0.05)"
+          strokeWidth="0.2"
           strokeDasharray="2 2"
         />
 
@@ -1083,8 +1248,21 @@ export function BattleArena({
           câmera expõe (o fundo do campo recua e deixa a mesa à vista). */}
       <div
         aria-hidden
-        className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_50%_120%,oklch(0.19_0.02_120),oklch(0.1_0.01_120))]"
+        className={cn(
+          "pointer-events-none absolute inset-0",
+          view === "aerial"
+            ? "bg-[radial-gradient(ellipse_at_50%_50%,oklch(0.17_0.02_80),oklch(0.07_0.01_80))]"
+            : "bg-[radial-gradient(ellipse_at_50%_120%,oklch(0.19_0.02_120),oklch(0.1_0.01_120))]",
+        )}
       />
+      {view === "aerial" && (
+        // MESA DE PLANEJAMENTO: a vista de cima deixa faixas laterais; a malha fina e o
+        // brilho de mesa fazem delas parte do cenário, não um vazio preto.
+        <div
+          aria-hidden
+          className="pointer-events-none absolute inset-0 bg-[linear-gradient(to_right,oklch(0.72_0.02_80_/_0.07)_1px,transparent_1px),linear-gradient(to_bottom,oklch(0.72_0.02_80_/_0.07)_1px,transparent_1px)] bg-[size:56px_56px] [mask-image:radial-gradient(ellipse_at_center,black,transparent_78%)]"
+        />
+      )}
       <div
         ref={stageRef}
         data-testid="battle-stage"
@@ -1109,6 +1287,20 @@ export function BattleArena({
           onPointerDown={handlePointer}
           onPointerMove={handleMove}
           onPointerLeave={clearGhost}
+          onDragOver={(e) => {
+            if (!onDropCard) return;
+            e.preventDefault();
+            e.dataTransfer.dropEffect = "copy";
+          }}
+          onDrop={(e) => {
+            if (!onDropCard) return;
+            e.preventDefault();
+            const cardId = e.dataTransfer.getData("text/card-id");
+            const coords = toArenaCoords(e.clientX, e.clientY);
+            if (cardId && coords) {
+              onDropCard(cardId, coords.x, coords.y, pickTarget(coords.x, coords.y));
+            }
+          }}
         >
           <defs>
             {/* Metades de influência: um TINTO radial nos cantos das bases (aliada a
@@ -2180,11 +2372,11 @@ function TerritoryGlyph({
   cam?: Pick<Camera, "rotateDeg" | "tiltDeg">;
 }) {
   const owned = t.owner !== "neutro";
-  const color = owned ? sideColor(t.owner as Side) : "oklch(0.98 0 0)";
+  const color = owned ? sideColor(t.owner as Side) : "oklch(0.74 0.025 85)";
   const contested = t.progress.blue > 0 && t.progress.red > 0;
   const progress = Math.max(t.progress.blue, t.progress.red) / 100;
   const ringColor = t.progress.blue >= t.progress.red ? ALLY : ENEMY;
-  const claim = owned ? color : "oklch(1 0 0 / 0.5)";
+  const claim = owned ? color : "oklch(0.7 0.02 85 / 0.34)";
   const path = polygonPath(region);
   return (
     <g>
@@ -2196,9 +2388,9 @@ function TerritoryGlyph({
           <path
             d={path}
             fill={owned ? color : "oklch(0.2 0.01 90)"}
-            fillOpacity={owned ? 0.11 : 0.07}
-            stroke="oklch(1 0 0 / 0.3)"
-            strokeWidth="0.3"
+            fillOpacity={owned ? 0.07 : 0.035}
+            stroke="oklch(0.09 0.01 80 / 0.32)"
+            strokeWidth="0.22"
             strokeLinejoin="round"
           />
           {owned && (
@@ -2206,8 +2398,8 @@ function TerritoryGlyph({
               d={path}
               fill="none"
               stroke={color}
-              strokeOpacity="0.55"
-              strokeWidth="0.45"
+              strokeOpacity="0.32"
+              strokeWidth="0.3"
               strokeLinejoin="round"
             />
           )}
@@ -2224,15 +2416,15 @@ function TerritoryGlyph({
         cy={t.y}
         r={t.radius * 0.62}
         fill={owned ? color : "oklch(0.2 0.01 90)"}
-        fillOpacity={owned ? 0.22 : 0.16}
+        fillOpacity={owned ? 0.14 : 0.09}
         stroke={claim}
-        strokeWidth={owned ? 0.5 : 0.4}
+        strokeWidth={owned ? 0.35 : 0.28}
         strokeDasharray={owned ? undefined : "1.2 1"}
       >
         {!owned && (
           <animate
             attributeName="stroke-opacity"
-            values="0.5;0.95;0.5"
+            values="0.3;0.6;0.3"
             dur="2.2s"
             repeatCount="indefinite"
           />
@@ -2247,8 +2439,8 @@ function TerritoryGlyph({
           x2={t.x + Math.cos((deg * Math.PI) / 180) * t.radius * 0.66}
           y2={t.y + Math.sin((deg * Math.PI) / 180) * t.radius * 0.66}
           stroke={claim}
-          strokeWidth="0.3"
-          opacity={owned ? 0.9 : 0.6}
+          strokeWidth="0.25"
+          opacity={owned ? 0.7 : 0.4}
         />
       ))}
       {/* núcleo: ponto de referência do marcador */}
@@ -2256,8 +2448,8 @@ function TerritoryGlyph({
         cx={t.x}
         cy={t.y}
         r={t.radius * 0.16}
-        fill={owned ? color : "oklch(1 0 0)"}
-        opacity={owned ? 0.95 : 0.85}
+        fill={owned ? color : "oklch(0.68 0.02 85)"}
+        opacity={owned ? 0.9 : 0.62}
         data-testid={`territory-${t.id}`}
         data-world-x={t.x}
         data-world-y={t.y}
@@ -2370,7 +2562,7 @@ function ControlPointGlyph({
   cam?: Pick<Camera, "rotateDeg" | "tiltDeg">;
   hideLabel?: boolean;
 }) {
-  const color = point.owner === "neutro" ? "oklch(0.98 0 0)" : sideColor(point.owner);
+  const color = point.owner === "neutro" ? "oklch(0.78 0.03 85)" : sideColor(point.owner);
   const bluePct = point.progress.blue;
   const redPct = point.progress.red;
   const progress = Math.max(bluePct, redPct) / 100;
@@ -2390,10 +2582,10 @@ function ControlPointGlyph({
         cy={point.y}
         r={point.radius}
         fill={color}
-        fillOpacity={neutral ? 0.06 : 0.1}
+        fillOpacity={neutral ? 0.04 : 0.07}
         stroke={color}
-        strokeOpacity={neutral ? 0.45 : 0.75}
-        strokeWidth="0.35"
+        strokeOpacity={neutral ? 0.3 : 0.6}
+        strokeWidth="0.3"
         strokeDasharray="1.2 1.4"
       />
       {/* POSTO: pátio de terra batida cercado de sacos de areia. */}
@@ -3650,6 +3842,28 @@ function EffectGlyph({ effect: e }: { effect: VisualEffect }) {
           strokeDasharray="0.8 0.8"
         />
       );
+    case "smoke": {
+      // Coluna de fumaça/poeira: três bolhas cinzentas sobem e se abrem enquanto
+      // desvanecem. Serve tanto para o tiro de fuzil quanto para o obus.
+      const grow = 1 + (1 - life) * 0.9;
+      return (
+        <g opacity={life * 0.6}>
+          {[0, 1, 2].map((i) => {
+            const a = (i / 3) * Math.PI * 2 + 0.6;
+            const d = e.radius * 0.42 * (1 - life);
+            return (
+              <circle
+                key={`sm${i}`}
+                cx={e.x + Math.cos(a) * d}
+                cy={e.y + Math.sin(a) * d - (1 - life) * e.radius * 0.5}
+                r={e.radius * (0.35 + i * 0.12) * grow}
+                fill={i === 1 ? "oklch(0.72 0.01 80)" : "oklch(0.58 0.012 75)"}
+              />
+            );
+          })}
+        </g>
+      );
+    }
     case "impact":
     default:
       // Impacto no solo/metal: clarão pequeno com levantamento de poeira.

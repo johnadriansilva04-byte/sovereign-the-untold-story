@@ -242,15 +242,18 @@ export function cameraMatrix3d(cam: Camera, w: number, h: number): string {
  * palco largo ele preenche a largura; em palco alto (celular em pé) sobra faixa em cima e
  * embaixo. A rotação é própria (determinante positivo), então nada fica espelhado.
  */
-export function cameraFor(w: number, h: number): Camera {
+export type CameraView = "table" | "aerial";
+
+export function cameraFor(w: number, h: number, view: CameraView = "table"): Camera {
   const orient = orientationFor(w, h);
   // Giro no plano: uma leve diagonal (mundo X desce para a direita) dá profundidade à mesa,
   // com a base aliada na ponta ESQUERDA e a inimiga na DIREITA. Mesmo valor em qualquer tela.
   const rotateDeg = orient === "portrait" ? ROTATE_DEG_PORTRAIT : ROTATE_DEG;
   // A inclinação NÃO é fixa: é resolvida para a projeção do campo casar com a razão do
   // palco, o que elimina as faixas laterais em telas largas (e as faixas de topo/base em
-  // telas altas) SEM aumentar o zoom — o território representado é o mesmo.
-  const tiltDeg = tiltForStage(w, h, orient);
+  // telas altas) SEM aumentar o zoom — o território representado é o mesmo. A "vista
+  // aérea" desliga a inclinação: o mapa pintado aparece de cima, sem achatamento.
+  const tiltDeg = view === "aerial" ? 0 : tiltForStage(w, h, orient);
   const rad = (rotateDeg * Math.PI) / 180;
   const cos = Math.cos(rad);
   const sin = Math.sin(rad);

@@ -54,6 +54,7 @@ import type {
   SupportCard,
   Territory,
   UnitCategory,
+  WaterBand,
   VisualEffect,
 } from "./types";
 
@@ -193,6 +194,14 @@ export function createBattle(config: BattleConfig): BattleState {
   // (o mesmo objeto de arena é reutilizado em todas as partidas do mesmo terreno).
   const arena = cloneArena(config.arena);
   const battleConfig: BattleConfig = { ...config, arena };
+  const structures = arena.structures.map(makeStructure);
+  if (arena.baseHp) {
+    for (const s of structures) {
+      if (s.kind !== "base-principal") continue;
+      s.hp = arena.baseHp;
+      s.maxHp = arena.baseHp;
+    }
+  }
   const state: BattleState = {
     config: battleConfig,
     t: 0,
@@ -201,7 +210,7 @@ export function createBattle(config: BattleConfig): BattleState {
     blue,
     red,
     zones: [],
-    structures: arena.structures.map(makeStructure),
+    structures,
     territories: arena.territories.map((t) => ({ ...t, progress: { ...t.progress } })),
     projectiles: [],
     effects: [],
@@ -209,6 +218,7 @@ export function createBattle(config: BattleConfig): BattleState {
     outcome: null,
     reason: "",
     nextId: 1,
+    fxSeq: 1,
     aiTimer: 0,
     tick: 0,
     rng: config.seed >>> 0,
@@ -924,7 +934,7 @@ function makeSide(side: Side, cfg: SideConfig, config: BattleConfig): SideState 
     losses: 0,
     structuresDestroyed: 0,
     deployed: 0,
-    // Efetivo igual para os dois lados: 500 soldados, nem um a mais para o azul.
+    // Efetivo igual para os dois lados: 50 soldados, nem um a mais para o azul.
     ...(troopRules
       ? { troops: troopPool, troopCap: troopPool }
       : { troops: Number.POSITIVE_INFINITY, troopCap: TROOP_POOL }),
@@ -1559,7 +1569,8 @@ function spawnUnit(
     (mod?.speedMultiplier[card.category as UnitCategory] ?? 1) *
     (1 + (sideMods?.speed?.[card.category] ?? 0)) *
     cardSpeedMultiplier(level);
-  const maxHp = Math.max(1, Math.round(card.hp * hpMult));
+  const arenaHp = state.config.arena.unitHp ?? 1;
+  const maxHp = Math.max(1, Math.round(card.hp * hpMult * arenaHp));
   cfg.deployed += 1;
   // INTELIGÊNCIA DE CAPTURA: a unidade porta uma carta listada como espólio (ausente do
   // arsenal do jogador). As tropas azuis a reconhecem em campo e a priorizam — abatê-la
@@ -1731,6 +1742,54 @@ function nearestEnemy(
   return base ? { x: base.x, y: base.y } : null;
 }
 
+/**
+ * Distribui a tropa em VOLTA do destino, preservando a ordem relativa (esquerda/direita)
+ * e a orientação da marcha. Sem isto, todos recebiam o MESMO ponto e a separação abria o
+ * grupo num leque — a "tropa que se dispersa" ao receber uma ordem.
+ */
+function assignFormationGoals(
+  targets: BattleUnit[],
+  anchor: { x: number; y: number },
+  holdAtGoal: boolean,
+): void {
+  if (targets.length === 0) return;
+  const cx = targets.reduce((a, u) => a + u.x, 0) / targets.length;
+  const cy = targets.reduce((a, u) => a + u.y, 0) / targets.length;
+  let fx = anchor.x - cx;
+  let fy = anchor.y - cy;
+  const len = Math.hypot(fx, fy);
+  if (len < 0.5) {
+    fx = 1;
+    fy = 0;
+  } else {
+    fx /= len;
+    fy /= len;
+  }
+  const px = -fy;
+  const py = fx;
+  // Ordena pela largura do front e, no empate, pela profundidade: cada unidade mantém o
+  // lado em que já estava, então a formação não "embaralha" ao receber a ordem.
+  const sorted = [...targets].sort((a, b) => {
+    const pa = (a.x - cx) * px + (a.y - cy) * py;
+    const pb = (b.x - cx) * px + (b.y - cy) * py;
+    if (Math.abs(pa - pb) > 0.5) return pa - pb;
+    return (a.x - cx) * fx + (a.y - cy) * fy - ((b.x - cx) * fx + (b.y - cy) * fy);
+  });
+  const cols = Math.ceil(Math.sqrt(sorted.length));
+  const rows = Math.ceil(sorted.length / cols);
+  const maxR = Math.max(...sorted.map((u) => u.radius));
+  const gap = Math.max(3.4, maxR * 2 * 1.35);
+  sorted.forEach((u, i) => {
+    const col = i % cols;
+    const row = Math.floor(i / cols);
+    const lateral = (col - (cols - 1) / 2) * gap;
+    const depth = ((rows - 1) / 2 - row) * gap;
+    u.goalX = clamp(anchor.x + px * lateral + fx * depth, WORLD_X_MIN, WORLD_X_MAX);
+    u.goalY = clamp(anchor.y + py * lateral + fy * depth, WORLD_Y_MIN, WORLD_Y_MAX);
+    u.holdAtGoal = holdAtGoal;
+  });
+}
+
 // Reposiciona uma força existente para um novo destino/alvo no mapa.
 export function reposition(
   state: BattleState,
@@ -1742,8 +1801,7 @@ export function reposition(
   const targets = unitsForSelection(state, side, sel);
   if (targets.length === 0) return false;
   for (const u of targets) {
-    u.goalX = clamp(order.x, WORLD_X_MIN, WORLD_X_MAX);
-    u.goalY = clamp(order.y, WORLD_Y_MIN, WORLD_Y_MAX);
+    delete u.captureDetach;
     delete u.escortId; // uma ordem manual desfaz a escolta
     delete u.attackStructureId;
     delete u.attackTerritoryId;
@@ -1752,8 +1810,36 @@ export function reposition(
     if (order.targetStructureId) u.attackStructureId = order.targetStructureId;
     if (order.targetTerritoryId) u.attackTerritoryId = order.targetTerritoryId;
     u.order = "avancar";
-    u.holdAtGoal = opts.holdAtArrival ?? true;
     if (u.builder) delete u.buildTerritoryId;
+  }
+  const dest = {
+    x: clamp(order.x, WORLD_X_MIN, WORLD_X_MAX),
+    y: clamp(order.y, WORLD_Y_MIN, WORLD_Y_MAX),
+  };
+  // Clique perto de um ponto de controle: um soldado se destaca para capturar e o
+  // restante do pelotão segue para o próximo ponto, sem parar inteiro no posto.
+  const cp =
+    !order.targetStructureId && !order.targetUnitId
+      ? (state.config.arena.controlPoints.find(
+          (p) => dist(dest.x, dest.y, p.x, p.y) <= p.radius + 4 && p.owner !== side,
+        ) ?? null)
+      : null;
+  if (cp && targets.length > 1) {
+    const { det, rest, next } = assignCaptureDetachment(state, side, targets, cp);
+    if (det && rest.length > 0) {
+      const nextAnchor = next ?? enemyBasePoint(state, side) ?? dest;
+      for (const u of rest) {
+        if (next) {
+          u.objectiveId = next.id;
+          u.navCpId = next.id;
+        }
+      }
+      assignFormationGoals(rest, nextAnchor, opts.holdAtArrival ?? true);
+    } else {
+      assignFormationGoals(targets, dest, opts.holdAtArrival ?? true);
+    }
+  } else {
+    assignFormationGoals(targets, dest, opts.holdAtArrival ?? true);
   }
   const cfg = side === "blue" ? state.blue : state.red;
   pushLog(
@@ -1998,7 +2084,7 @@ function applySupport(
 }
 
 function addZone(state: BattleState, z: Omit<EffectZone, "id">): void {
-  state.zones.push({ id: `z${state.nextId++}`, ...z });
+  state.zones.push({ id: `z${state.fxSeq++}`, ...z });
 }
 
 function addEffect(
@@ -2015,12 +2101,14 @@ function addEffect(
       : kind === "gas"
         ? 0.9
         : kind === "impact"
-          ? 0.3
-          : kind === "tracer"
-            ? 0.12
-            : 0.18;
+          ? 0.35
+          : kind === "smoke"
+            ? 0.85
+            : kind === "tracer"
+              ? 0.12
+              : 0.18;
   state.effects.push({
-    id: `fx${state.nextId++}`,
+    id: `fx${state.fxSeq++}`,
     kind,
     x,
     y,
@@ -2048,6 +2136,136 @@ export function troopLabel(state: BattleState, side: Side, groupId: string): str
 export function troopUnits(state: BattleState, side: Side, groupId: string): BattleUnit[] {
   const cfg = side === "blue" ? state.blue : state.red;
   return cfg.units.filter((u) => u.alive && u.groupId === groupId);
+}
+
+function nearestTo<T extends { x: number; y: number }>(list: T[], x: number, y: number): T | null {
+  let best: T | null = null;
+  let bestD = Infinity;
+  for (const p of list) {
+    const d = dist(x, y, p.x, p.y);
+    if (d < bestD) {
+      bestD = d;
+      best = p;
+    }
+  }
+  return best;
+}
+
+/** Próximo ponto de controle ainda não conquistado, medido a partir do ponto atual. */
+function nextUncapturedPoint(
+  state: BattleState,
+  side: Side,
+  from: { x: number; y: number },
+  excludeId?: string,
+): ControlPoint | null {
+  return nearestTo(
+    state.config.arena.controlPoints.filter((p) => p.owner !== side && p.id !== excludeId),
+    from.x,
+    from.y,
+  );
+}
+
+/**
+ * DESTACAMENTO DE CAPTURA: um único soldado (o mais rápido do pelotão) sai para tomar
+ * o ponto. O resto continua em formação para o próximo objetivo — o batalhão não para
+ * inteiro só porque passou por um posto. O destacado volta ao grupo assim que o ponto
+ * muda de dono (ver objectiveFor).
+ */
+function assignCaptureDetachment(
+  state: BattleState,
+  side: Side,
+  targets: BattleUnit[],
+  point: ControlPoint,
+): { det: BattleUnit | null; rest: BattleUnit[]; next: ControlPoint | null } {
+  const candidates = targets.filter((u) => !u.hero && !u.builder && u.category !== "artilharia");
+  const pool = candidates.length > 0 ? candidates : targets.filter((u) => !u.hero);
+  const det = [...pool].sort((a, b) => b.speed - a.speed || a.id.localeCompare(b.id))[0] ?? null;
+  if (!det) return { det: null, rest: targets, next: null };
+  const next = nextUncapturedPoint(state, side, point, point.id);
+  for (const u of targets) delete u.captureDetach;
+  det.captureDetach = true;
+  det.objectiveId = point.id;
+  det.navCpId = point.id;
+  det.goalX = point.x;
+  det.goalY = point.y;
+  det.holdAtGoal = true;
+  det.order = "avancar";
+  return { det, rest: targets.filter((u) => u !== det), next };
+}
+
+/**
+ * Ordem de PELOTÃO: todos marcham para o MESMO objetivo e recebem postos de formação.
+ * Sem o objetivo comum, cada unidade escolhia o alvo mais próximo e o grupo se abria em
+ * leque; sem os postos, todas convergiam para o mesmo pixel e a separação as espalhava.
+ */
+function assignGroupOrderGoals(
+  state: BattleState,
+  side: Side,
+  targets: BattleUnit[],
+  order: Order,
+  objectiveId?: string,
+): void {
+  for (const u of targets) delete u.captureDetach;
+  const cx = targets.reduce((a, u) => a + u.x, 0) / targets.length;
+  const cy = targets.reduce((a, u) => a + u.y, 0) / targets.length;
+  let anchor = { x: cx, y: cy };
+  const hold = order !== "avancar";
+  if (order === "recuar") {
+    const home =
+      side === "blue" ? state.config.arena.deployZone.blue : state.config.arena.deployZone.red;
+    anchor = { x: home.x + home.w / 2, y: home.y + home.h / 2 };
+  } else if (order === "defender") {
+    const owned = nearestTo(
+      state.config.arena.controlPoints.filter((p) => p.owner === side),
+      cx,
+      cy,
+    );
+    if (owned) {
+      anchor = { x: owned.x, y: owned.y };
+      for (const u of targets) u.navCpId = owned.id;
+    }
+  } else if (order === "avancar") {
+    const chosen = objectiveId
+      ? (state.config.arena.controlPoints.find((p) => p.id === objectiveId) ?? null)
+      : nearestTo(
+          state.config.arena.controlPoints.filter((p) => p.owner !== side),
+          cx,
+          cy,
+        );
+    if (chosen) {
+      const { det, rest, next } = assignCaptureDetachment(state, side, targets, chosen);
+      if (det && rest.length > 0) {
+        const nextAnchor = next ?? enemyBasePoint(state, side) ?? { x: chosen.x, y: chosen.y };
+        for (const u of rest) {
+          if (next) {
+            u.objectiveId = next.id;
+            u.navCpId = next.id;
+          }
+        }
+        assignFormationGoals(rest, nextAnchor, hold);
+        return;
+      }
+      anchor = { x: chosen.x, y: chosen.y };
+      for (const u of targets) {
+        u.objectiveId = chosen.id;
+        u.navCpId = chosen.id;
+      }
+    } else {
+      const terr = nearestTo(
+        state.territories.filter((t) => t.owner !== side),
+        cx,
+        cy,
+      );
+      if (terr) {
+        anchor = { x: terr.x, y: terr.y };
+        for (const u of targets) u.navTerrId = terr.id;
+      } else {
+        const base = enemyBasePoint(state, side);
+        if (base) anchor = base;
+      }
+    }
+  }
+  assignFormationGoals(targets, anchor, hold);
 }
 
 export function issueOrder(
@@ -2081,6 +2299,9 @@ export function issueOrder(
     delete u.attackStructureId;
     delete u.attackTerritoryId;
     if (u.builder && order !== "manter") delete u.buildTerritoryId;
+  }
+  if (opts.groupId && !opts.preserveGoals) {
+    assignGroupOrderGoals(state, side, targets, order, objectiveId);
   }
   const label = {
     avancar: "Avançar",
@@ -2523,6 +2744,7 @@ function nearestFriendlyBase(
 function killByAttrition(state: BattleState, u: BattleUnit): void {
   u.alive = false;
   addEffect(state, u.domain === "aereo" ? "explosion" : "impact", u.x, u.y, u.radius * 1.4);
+  addEffect(state, "smoke", u.x, u.y, u.radius);
   const cfg = u.side === "blue" ? state.blue : state.red;
   cfg.losses += 1;
   pushLog(state, u.side, "baixa", `${cfg.countryName} perde ${u.name} por desgaste.`);
@@ -2549,6 +2771,18 @@ function clearDeadOrders(state: BattleState, u: BattleUnit): void {
 // Ponto para onde a unidade deve marchar quando não há alvo ao alcance:
 // estrutura atacada > unidade perseguida > destino clicado > objetivo da ordem.
 function objectiveFor(state: BattleState, u: BattleUnit): { x: number; y: number } | null {
+  // Ponto já tomado: o objetivo deixa de existir e a tropa segue para o PRÓXIMO posto.
+  // O destacado de captura volta ao grupo assim que o posto muda de dono.
+  if (u.objectiveId) {
+    const cp = state.config.arena.controlPoints.find((p) => p.id === u.objectiveId);
+    if (!cp || cp.owner === u.side) {
+      delete u.objectiveId;
+      delete u.navCpId;
+      delete u.goalX;
+      delete u.goalY;
+      delete u.captureDetach;
+    }
+  }
   if (u.attackStructureId) {
     const s = state.structures.find((x) => x.id === u.attackStructureId);
     if (s && s.alive) return { x: s.x, y: s.y };
@@ -2579,6 +2813,20 @@ function objectiveFor(state: BattleState, u: BattleUnit): { x: number; y: number
   // lado). O objetivo genérico o arrastava para um território qualquer, onde ele se
   // empilhava com outros construtores e vibrava.
   if (u.builder) return null;
+  // COESÃO: nenhum membro do pelotão se afasta do centro do grupo. Se a separação ou
+  // um alvo o puxou para longe, ele volta para a formação; o destacado de captura é a
+  // única exceção (foi mandado sozinho ao posto).
+  if (u.groupId && !u.captureDetach) {
+    const cfg = u.side === "blue" ? state.blue : state.red;
+    const mates = cfg.units.filter(
+      (x) => x.alive && x.groupId === u.groupId && !x.hero && !x.captureDetach,
+    );
+    if (mates.length > 1) {
+      const cx = mates.reduce((a, x) => a + x.x, 0) / mates.length;
+      const cy = mates.reduce((a, x) => a + x.y, 0) / mates.length;
+      if (dist(u.x, u.y, cx, cy) > 30) return { x: cx, y: cy };
+    }
+  }
   return goalFor(state, u);
 }
 
@@ -3087,6 +3335,9 @@ function explode(state: BattleState, p: Projectile): void {
   const enemy = other(p.side);
   const radius = p.splash > 0 ? p.splash : 1.4;
   addEffect(state, p.splash > 0 ? "explosion" : "impact", p.x, p.y, radius);
+  // Fumaça em TODA detonação: o impacto de fuzil levanta poeira, o obus deixa
+  // coluna de fumaça. É o que dá peso ao combate e diferencia calibres.
+  addEffect(state, "smoke", p.x, p.y, radius * (p.splash > 0 ? 1.25 : 0.7));
   if (p.splash > 0) addEffect(state, "spark", p.x, p.y, radius * 0.5);
 
   const enemyCfg = enemy === "blue" ? state.blue : state.red;
@@ -3163,7 +3414,7 @@ function applySeparation(state: BattleState): void {
         for (let i = 0; i < bucket.length; i++) {
           const a = bucket[i]!;
           for (let j = same ? i + 1 : 0; j < otherBucket.length; j++) {
-            separatePair(a, otherBucket[j]!, immovable);
+            separatePair(a, otherBucket[j]!, immovable, state.config.arena);
           }
         }
       }
@@ -3179,7 +3430,12 @@ function gridKey(cx: number, cy: number): number {
 }
 
 // Empurra um par de unidades sobrepostas para lados opostos.
-function separatePair(a: BattleUnit, b: BattleUnit, immovable: (u: BattleUnit) => boolean): void {
+function separatePair(
+  a: BattleUnit,
+  b: BattleUnit,
+  immovable: (u: BattleUnit) => boolean,
+  arena: Arena,
+): void {
   if (a.domain !== b.domain) return;
   const dx = b.x - a.x;
   const dy = b.y - a.y;
@@ -3216,8 +3472,8 @@ function separatePair(a: BattleUnit, b: BattleUnit, immovable: (u: BattleUnit) =
       : aPinned && !bPinned
         ? overlap * (1 - PIN_YIELD)
         : overlap / 2;
-  pushRespectingAim(a, -ux * aShare, -uy * aShare, aPinned);
-  pushRespectingAim(b, ux * bShare, uy * bShare, bPinned);
+  pushRespectingAim(a, -ux * aShare, -uy * aShare, aPinned, arena);
+  pushRespectingAim(b, ux * bShare, uy * bShare, bPinned, arena);
 }
 
 // Aplica o empurrão da separação a uma unidade. Para quem está EM MARCHA, a componente
@@ -3226,7 +3482,13 @@ function separatePair(a: BattleUnit, b: BattleUnit, immovable: (u: BattleUnit) =
 // anulavam e a unidade repetia a mesma coordenada quadro após quadro. Removendo só a
 // componente traseira, ela desliza de lado e contorna o engarrafamento. Quem segura
 // posição (pinned) recebe o empurrão inteiro.
-function pushRespectingAim(u: BattleUnit, px: number, py: number, pinned: boolean): void {
+function pushRespectingAim(
+  u: BattleUnit,
+  px: number,
+  py: number,
+  pinned: boolean,
+  arena: Arena,
+): void {
   let dx = px;
   let dy = py;
   if (!pinned) {
@@ -3239,8 +3501,12 @@ function pushRespectingAim(u: BattleUnit, px: number, py: number, pinned: boolea
       dy -= along * ay;
     }
   }
-  u.x = clamp(u.x + dx, WORLD_X_MIN, WORLD_X_MAX);
-  u.y = clamp(u.y + dy, WORLD_Y_MIN, WORLD_Y_MAX);
+  const nx = clamp(u.x + dx, WORLD_X_MIN, WORLD_X_MAX);
+  const ny = clamp(u.y + dy, WORLD_Y_MIN, WORLD_Y_MAX);
+  // A separação também respeita a água: ninguém é empurrado para dentro do rio.
+  if (u.domain === "terra" && inWater(arena, nx, ny) && !inWater(arena, u.x, u.y)) return;
+  u.x = nx;
+  u.y = ny;
 }
 
 function updateStructures(state: BattleState, dt: number): void {
@@ -3328,6 +3594,7 @@ function damageUnit(
       target.y,
       target.radius * 1.4,
     );
+    addEffect(state, "smoke", target.x, target.y, target.radius * 1.2);
     const killerSide = other(target.side);
     const killerCfg = killerSide === "blue" ? state.blue : state.red;
     const victimCfg = target.side === "blue" ? state.blue : state.red;
@@ -3454,6 +3721,19 @@ function updateCapture(state: BattleState, dt: number): void {
 function setPointOwner(state: BattleState, p: ControlPoint, side: Side): void {
   p.owner = side;
   p.progress = { blue: side === "blue" ? 100 : 0, red: side === "red" ? 100 : 0 };
+  // O posto mudou de dono: quem estava destacado para tomá-lo libera o objetivo e
+  // volta à formação. Sem isto o destacado ficava plantado no posto já conquistado.
+  for (const s of ["blue", "red"] as Side[]) {
+    const c = s === "blue" ? state.blue : state.red;
+    for (const u of c.units) {
+      if (u.objectiveId !== p.id) continue;
+      delete u.objectiveId;
+      delete u.navCpId;
+      delete u.goalX;
+      delete u.goalY;
+      delete u.captureDetach;
+    }
+  }
   const cfg = side === "blue" ? state.blue : state.red;
   pushLog(state, side, "captura", `${cfg.countryName} toma ${p.name}.`);
 }
@@ -3681,6 +3961,104 @@ function advance(u: BattleUnit, dx: number, dy: number): void {
   u.y = ny;
 }
 
+function pointInRect(
+  x: number,
+  y: number,
+  r: { x: number; y: number; w: number; h: number },
+): boolean {
+  return x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
+}
+
+function distToSegment(
+  px: number,
+  py: number,
+  from: [number, number],
+  to: [number, number],
+): number {
+  const [ax, ay] = from;
+  const [bx, by] = to;
+  const dx = bx - ax;
+  const dy = by - ay;
+  const len = dx * dx + dy * dy;
+  const t = len === 0 ? 0 : Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / len));
+  return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
+}
+
+/** Água intransponível: fora das pontes, nenhuma tropa terrestre entra. */
+function inWater(arena: Arena, x: number, y: number): boolean {
+  for (const w of arena.water ?? []) {
+    if (distToSegment(x, y, w.from, w.to) > w.width / 2) continue;
+    if (!w.bridges.some((b) => pointInRect(x, y, b))) return true;
+  }
+  return false;
+}
+
+function bridgeAt(arena: Arena, x: number, y: number) {
+  for (const w of arena.water ?? []) {
+    for (const b of w.bridges) if (pointInRect(x, y, b)) return b;
+  }
+  return null;
+}
+
+function bridgeBandAt(
+  arena: Arena,
+  x: number,
+  y: number,
+): {
+  bridge: { x: number; y: number; w: number; h: number };
+  band: WaterBand;
+  vertical: boolean;
+} | null {
+  for (const w of arena.water ?? []) {
+    for (const b of w.bridges) {
+      if (!pointInRect(x, y, b)) continue;
+      const vertical = Math.abs(w.to[1] - w.from[1]) >= Math.abs(w.to[0] - w.from[0]);
+      return { bridge: b, band: w, vertical };
+    }
+  }
+  return null;
+}
+
+/**
+ * Se a unidade e o objetivo estão em margens opostas, devolve a ponte de menor desvio.
+ * A tropa terrestre marcha até o tabuleiro e só então atravessa — a água vira um
+ * gargalo tático, não um atalho.
+ */
+function crossingBridge(
+  arena: Arena,
+  ux: number,
+  uy: number,
+  tx: number,
+  ty: number,
+): { x: number; y: number; band: WaterBand; vertical: boolean } | null {
+  for (const w of arena.water ?? []) {
+    const vertical = Math.abs(w.to[1] - w.from[1]) >= Math.abs(w.to[0] - w.from[0]);
+    let crosses = false;
+    if (vertical) {
+      const cx = (w.from[0] + w.to[0]) / 2;
+      const lo = Math.min(w.from[1], w.to[1]) - w.width / 2;
+      const hi = Math.max(w.from[1], w.to[1]) + w.width / 2;
+      crosses = (ux - cx) * (tx - cx) < 0 && uy >= lo && uy <= hi && ty >= lo && ty <= hi;
+    } else {
+      const cy = (w.from[1] + w.to[1]) / 2;
+      const lo = Math.min(w.from[0], w.to[0]) - w.width / 2;
+      const hi = Math.max(w.from[0], w.to[0]) + w.width / 2;
+      crosses = (uy - cy) * (ty - cy) < 0 && ux >= lo && ux <= hi && tx >= lo && tx <= hi;
+    }
+    if (!crosses) continue;
+    let best: { x: number; y: number; band: WaterBand; vertical: boolean; score: number } | null =
+      null;
+    for (const b of w.bridges) {
+      const bx = b.x + b.w / 2;
+      const by = b.y + b.h / 2;
+      const score = dist(ux, uy, bx, by) + dist(bx, by, tx, ty);
+      if (!best || score < best.score) best = { x: bx, y: by, band: w, vertical, score };
+    }
+    if (best) return best;
+  }
+  return null;
+}
+
 function moveToward(
   state: BattleState,
   u: BattleUnit,
@@ -3690,8 +4068,36 @@ function moveToward(
   slow: number,
   gain = 1,
 ): void {
-  const dx = tx - u.x;
-  const dy = ty - u.y;
+  // PONTES: se o objetivo está na outra margem, o caminho passa pelo tabuleiro. Na
+  // ponte, a unidade atravessa alinhada ao centro do vão; fora dela, marcha até a
+  // cabeceira. Sem isso a tropa atravessava o rio em qualquer ponto.
+  let goalX = tx;
+  let goalY = ty;
+  if (u.domain === "terra") {
+    const cross = crossingBridge(state.config.arena, u.x, u.y, tx, ty);
+    if (cross) {
+      const band = cross.band;
+      const onBand = cross.vertical
+        ? Math.abs(u.x - (band.from[0] + band.to[0]) / 2) <= band.width / 2 + 1
+        : Math.abs(u.y - (band.from[1] + band.to[1]) / 2) <= band.width / 2 + 1;
+      goalX = onBand ? tx : cross.x;
+      goalY = cross.y;
+    }
+    // Já sobre o tabuleiro: continua alinhado ao centro do vão até sair da água. Sem
+    // isto a tropa cortava a curva na saída e pisava na margem oposta fora da ponte.
+    const deck = bridgeBandAt(state.config.arena, u.x, u.y);
+    if (deck) {
+      const onBand = deck.vertical
+        ? Math.abs(u.x - (deck.band.from[0] + deck.band.to[0]) / 2) <= deck.band.width / 2 + 1
+        : Math.abs(u.y - (deck.band.from[1] + deck.band.to[1]) / 2) <= deck.band.width / 2 + 1;
+      if (onBand) {
+        if (deck.vertical) goalY = deck.bridge.y + deck.bridge.h / 2;
+        else goalX = deck.bridge.x + deck.bridge.w / 2;
+      }
+    }
+  }
+  const dx = goalX - u.x;
+  const dy = goalY - u.y;
   const d = Math.hypot(dx, dy);
   if (d < 0.6) return;
   // CONTORNO DE EMERGÊNCIA: quando o detector marca a unidade como travada, ela anda
@@ -3765,6 +4171,26 @@ function checkVictory(state: BattleState, dt: number): void {
   // Regra padrão: a partida SÓ termina quando a Base Principal adversária é destruída
   // (tratado em damageStructure). Objetivos alternativos só valem quando a MISSÃO os
   // define explicitamente — nunca por controle parcial, primeiro ponto ou metade do campo.
+
+  // MODO CERCO/ILHAS: a partida só acaba quando a Base Principal cai (tratado em
+  // damageStructure) ou um lado fica sem soldados. Relógio, objetivo territorial e
+  // chanceler não encerram a partida: o jogador tem 50 soldados para distribuir e
+  // precisa gastá-los para tomar a ilha adversária.
+  if (state.config.victory === "annihilation") {
+    if (state.t < MOBILIZACAO_SECONDS) return;
+    const blueOut =
+      aliveUnits(state, "blue") === 0 && state.blue.troops <= 0 && state.blue.deployed > 0;
+    const redOut =
+      aliveUnits(state, "red") === 0 && state.red.troops <= 0 && state.red.deployed > 0;
+    if (blueOut && redOut) {
+      finish(state, "empate", "Os dois lados ficaram sem soldados.");
+    } else if (blueOut) {
+      finish(state, "derrota", "Seu efetivo acabou antes de tomar a base adversária.");
+    } else if (redOut) {
+      finish(state, "vitoria", "O adversário ficou sem soldados — a base está exposta.");
+    }
+    return;
+  }
 
   // CHANCELER DECISIVO: cada batalha tem UM único chanceler em campo — o nosso
   // ("defender") ou o adversário ("capturar"). Ele é o prêmio da guerra:

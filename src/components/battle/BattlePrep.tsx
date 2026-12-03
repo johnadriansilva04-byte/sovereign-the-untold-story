@@ -4,6 +4,7 @@ import heroSovereign from "@/assets/hero-sovereign.jpg";
 
 import { cn } from "@/lib/utils";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { ForceReadiness } from "@/components/battle/ForceReadiness";
 import { cardById, commanders, doctrineList, doctrines } from "@/game/battle/catalog";
 import { MEN_PER_UNIT, predatorOf, preyOf, signatureOf } from "@/game/battle/troops";
 import { TERRAIN_LABEL } from "@/game/battle/labels";
@@ -243,7 +244,15 @@ export function BattlePrep({
             </div>
           </section>
 
-          <div className="grid min-h-0 grid-rows-[auto_minmax(0,1fr)] gap-2.5">
+          <div className="grid min-h-0 grid-rows-[auto_auto_minmax(0,1fr)] gap-2.5">
+            <ForceReadiness
+              deck={deck}
+              owned={available}
+              terrain={mission.terrain}
+              enemyDoctrine={mission.enemyCountry.doctrine}
+              onSuggest={setDeck}
+              compact
+            />
             <section className="hud-panel hud-corners shrink-0 p-3">
               <p className="label-mono mb-1.5">Comandante</p>
               <div className="flex flex-wrap gap-1.5">

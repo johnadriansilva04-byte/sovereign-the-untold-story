@@ -1,7 +1,7 @@
 // EFETIVO E CONTRAPESOS — a guerra passa a ser medida em SOLDADOS, não em Sov.
 //
 // Regras (a mesma para os dois chanceleres, sem vantagem de partida):
-//  1. Cada lado entra com o MESMO efetivo (500 soldados por padrão). Nada de economia
+//  1. Cada lado entra com o MESMO efetivo (50 soldados por padrão). Nada de economia
 //     assimétrica na largada: quem decide é a escolha das cartas, não o recurso.
 //  2. Enviar uma carta CUSTA soldados: a força da carta (squad) vezes o tamanho do
 //     homem por categoria. Canhão custa mais gente que fuzileiro? Não — custa menos
@@ -16,18 +16,20 @@
 
 import type { Card, UnitCategory } from "./types";
 
-// Efetivo inicial igual para os dois lados. 500 homens ≈ 10 pelotões completos.
-export const TROOP_POOL = 500;
+// Efetivo inicial igual para os dois lados: 50 soldados, distribuídos entre as cartas.
+export const TROOP_POOL = 50;
 
 // Homens por unidade gerada. Infantaria é gente; blindado é tripulação pequena e
 // material caro — por isso um tanque custa menos SOLDADOS e mais Sov.
+// Cada soldado é um homem. O pelotão de fuzileiros tem 9 praças; o tanque custa a
+// tripulação (2); apoio custa 1. O total do teatro é 50 soldados.
 export const MEN_PER_UNIT: Record<UnitCategory, number> = {
-  infantaria: 10,
-  blindado: 4,
-  artilharia: 6,
-  defesa: 5,
-  reconhecimento: 4,
-  apoio: 3,
+  infantaria: 1,
+  blindado: 2,
+  artilharia: 2,
+  defesa: 2,
+  reconhecimento: 1,
+  apoio: 1,
 };
 
 // O ciclo, em ordem de "quem vence quem": cada categoria bate na próxima da lista e

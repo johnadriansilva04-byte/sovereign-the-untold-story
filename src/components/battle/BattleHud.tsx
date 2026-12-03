@@ -165,6 +165,12 @@ export function HandBar({
               // rotaciona — a carta nunca troca de lugar nem de tecla no combate.
               key={slot}
               disabled={!ready}
+              draggable={ready}
+              onDragStart={(e) => {
+                e.dataTransfer.setData("text/card-id", h.cardId);
+                e.dataTransfer.effectAllowed = "copy";
+              }}
+              title={`${card.name} · ${cost} Sov · ${menForCard(card)}h — arraste para o mapa ou clique para somar`}
               onClick={() => onAdd(h.cardId)}
               onContextMenu={(e) => {
                 e.preventDefault();
@@ -174,6 +180,7 @@ export function HandBar({
               onMouseLeave={() => onHover(null)}
               className={cn(
                 "relative flex min-w-0 flex-col items-start justify-between gap-0.5 overflow-hidden border bg-gradient-to-b to-transparent px-1.5 py-1 text-left transition",
+                ready && "cursor-grab active:cursor-grabbing",
                 CATEGORY_BG[card.category] ?? "from-card",
                 count > 0
                   ? "-translate-y-0.5 border-primary shadow-brass"

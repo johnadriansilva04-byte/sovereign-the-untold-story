@@ -238,19 +238,35 @@ export function describeMods(mods: ChancellorMods): string[] {
   return out;
 }
 
-/** Loadout completo do chanceler: identidade + arma equipada + bônus somados. */
+function mergeMods(...parts: ChancellorMods[]): ChancellorMods {
+  const total: ChancellorMods = {};
+  for (const mods of parts) {
+    for (const key of MOD_KEYS) {
+      const value = mods[key];
+      if (value === undefined) continue;
+      total[key] = Math.round(((total[key] ?? 0) + value) * 100) / 100;
+    }
+  }
+  return total;
+}
+
+/** Loadout completo do chanceler: identidade + estilo + arma equipada + bônus somados. */
 export function chancellorLoadout(
   identity: ChancellorIdentity,
   equipped: string[],
 ): ChancellorLoadout {
   const bySlot = equippedBySlot(equipped);
   const weapon = gearById(bySlot.arma);
+  const trait = traitById(identity.traitId);
   return {
     ...identity,
-    traitId: traitById(identity.traitId).id,
+    traitId: trait.id,
     uniformId: uniformById(identity.uniformId).id,
     gearIds: Object.values(bySlot).filter((id): id is string => Boolean(id)),
-    mods: gearMods(Object.values(bySlot).filter((id): id is string => Boolean(id))),
+    mods: mergeMods(
+      trait.mods,
+      gearMods(Object.values(bySlot).filter((id): id is string => Boolean(id))),
+    ),
     ...(weapon ? { weaponName: weapon.name } : {}),
   };
 }

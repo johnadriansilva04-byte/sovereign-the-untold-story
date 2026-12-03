@@ -81,35 +81,43 @@ export interface ChancellorTrait {
   id: string;
   name: string;
   bio: string;
+  /** Bônus reais do estilo, somados aos do equipamento no chanceler em campo. */
+  mods: ChancellorMods;
 }
 
-// Estilos de comando: muda a BIO (o jogador escolhe como quer ser lido pelo exército),
-// não os números — bônus de combate vêm do equipamento, para não vender vantagem.
+// Estilos de comando: cada um troca atributos REAIS do chanceler em campo. São bônus
+// pequenos e assimétricos (alcance, mobilidade, vida, cadência) para a escolha aparecer
+// no relatório e no combate — não só na bio.
 export const CHANCELLOR_TRAITS: ChancellorTrait[] = [
   {
     id: "metodico",
     name: "Metódico",
     bio: "Lê o campo como um grafo: cada peça tem de justificar a posição antes de se mover.",
+    mods: { range: 2 },
   },
   {
     id: "impetuoso",
     name: "Impetuoso",
     bio: "Abre caminho no primeiro sinal de brecha e cobra da tropa a mesma pressa que tem.",
+    mods: { speed: 0.6, dmg: 2, hp: -120 },
   },
   {
     id: "prudente",
     name: "Prudente",
     bio: "Ganha terreno devagar e não devolve: prefere a posição boa ao abate bonito.",
+    mods: { hp: 180, speed: -0.2 },
   },
   {
     id: "tecnico",
     name: "Técnico",
     bio: "Confia em rádio, mapa e número. Improvisa só quando o plano quebra de vez.",
+    mods: { cooldown: -0.2, range: 1 },
   },
   {
     id: "insurgente",
     name: "Insurgente",
     bio: "Comanda de dentro da linha, sem cerimônia: o exemplo vale mais que a ordem escrita.",
+    mods: { speed: 0.3, hp: 60, dmg: 1 },
   },
 ];
 

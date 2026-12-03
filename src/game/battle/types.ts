@@ -249,6 +249,21 @@ export interface Structure {
   captiveSide?: Side;
 }
 
+/**
+ * Divisão de água intransponível para tropas terrestres. Só as pontes (`bridges`)
+ * deixam passar: quem controla a cabeceira controla o fluxo entre os territórios.
+ */
+export interface WaterBand {
+  id: string;
+  /** Segmento central do rio, em coordenadas do mundo. */
+  from: [number, number];
+  to: [number, number];
+  /** Largura da lâmina d'água (unidades do mundo). */
+  width: number;
+  /** Tabuleiros de ponte que abrem passagem na água. */
+  bridges: Rect[];
+}
+
 export interface Arena {
   id: string;
   name: string;
@@ -258,6 +273,17 @@ export interface Arena {
   territories: Territory[];
   structures: StructureSpec[];
   obstacles: Obstacle[];
+  /** Rios/canais que bloqueiam terra firme; ausente = campo aberto. */
+  water?: WaterBand[];
+  /** Regra de encerramento: "annihilation" = só cai quem perde a base principal ou
+   *  fica sem soldados; ignora relógio/objetivo territorial. */
+  victory?: "annihilation";
+  /** Efetivo inicial deste teatro (sobrepõe o padrão global). */
+  troopPool?: number;
+  /** Vida da Base Principal neste teatro (sobrepõe os 4000 do template). */
+  baseHp?: number;
+  /** Multiplicador de vida das unidades neste teatro (1 = padrão). */
+  unitHp?: number;
   // rotas sugeridas (linhas de deslocamento) — usadas só para desenho e IA
   routes: { from: [number, number]; to: [number, number] }[];
   // fronteiras entre territórios vizinhos (traços no ponto médio) — a "linha de mapa"
@@ -344,6 +370,9 @@ export interface BattleUnit {
   markTimer?: number;
   order: Order;
   objectiveId?: string;
+  /** DESTACAMENTO DE CAPTURA: uma unidade do pelotão sai sozinha para tomar o ponto
+   *  enquanto o resto continua marchando para o próximo objetivo. */
+  captureDetach?: boolean;
   /** Alvos de navegação FIXOS do motor (território e ponto de controle) quando não há
    *  destino explícito. Evitam o vaivém: sem eles, a unidade entre dois alvos quase
    *  equidistantes troca de rumo a cada quadro (a distância oscila enquanto ela anda) e
@@ -606,6 +635,7 @@ export interface BattleConfig {
   // envio consome homens. Desligado, o motor volta ao Sov puro das partidas antigas.
   troopRules?: boolean;
   troopPool?: number; // soldados por lado (padrão TROOP_POOL)
+  victory?: "annihilation";
   // CARTAS-ESPÓLIO: cartas do arsenal adversário que o jogador ainda não possui. As
   // tropas azuis as reconhecem em campo e priorizam abatê-las para capturar a carta.
   bountyCardIds?: string[];
@@ -714,6 +744,9 @@ export interface BattleState {
   outcome: BattleOutcome | null;
   reason: string;
   nextId: number;
+  /** Sequência própria de efeitos/zonas: não desloca os ids das unidades (e o jitter
+   *  de velocidade derivado deles). */
+  fxSeq: number;
   aiTimer: number;
   tick: number; // contador de passos: alterna a ordem de atualização dos lados
   rng: number; // estado do gerador determinístico (mulberry32)
@@ -814,6 +847,9 @@ export interface OrderAction {
   groupId?: string;
   order: Order;
   objectiveId?: string;
+  /** DESTACAMENTO DE CAPTURA: uma unidade do pelotão sai sozinha para tomar o ponto
+   *  enquanto o resto continua marchando para o próximo objetivo. */
+  captureDetach?: boolean;
 }
 
 // Reposicionamento de uma força que JÁ está no campo: o jogador seleciona o

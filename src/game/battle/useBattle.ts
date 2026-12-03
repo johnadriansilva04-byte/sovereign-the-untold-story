@@ -81,7 +81,7 @@ export function useBattle(
   const [, forceRender] = useReducer((n: number) => n + 1, 0);
   const stateRef = useRef<BattleState>(createBattle(config));
   const [paused, setPaused] = useState(false);
-  const [speed, setSpeed] = useState(1);
+  const [speed, setSpeed] = useState(0.75);
   const [llmActive, setLlmActive] = useState(Boolean(opts.llmCommander));
   const pausedRef = useRef(paused);
   const speedRef = useRef(speed);

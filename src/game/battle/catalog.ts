@@ -1658,13 +1658,12 @@ export const arenas: Arena[] = [
       "O rio corta a arena ao meio. Pontes são gargalos: quem as segura controla o fluxo.",
     controlPoints: [
       cp("cp-n", "Margem Norte", "norte", 64, 10, 1),
-      cp("cp-c", "Ponte Central", "central", 50, 23, 2),
+      cp("cp-c", "Ponte Central", "central", 50, 12, 2),
       cp("cp-s", "Margem Sul", "sul", 36, 36, 1),
     ],
     territories: standardTerritories(),
     structures: standardStructures(),
     obstacles: [
-      { id: "o1", kind: "rio", x: 50, y: 23, radius: 22, blocksGround: true, slow: 0.5, cover: 0 },
       {
         id: "o2",
         kind: "vegetacao",
@@ -1686,9 +1685,50 @@ export const arenas: Arena[] = [
         cover: 0.2,
       },
     ],
+    // QUATRO PONTES, como um campo de batalha em ilhas: uma saída da ilha azul,
+    // duas no rio central (as duas rotas de ataque) e uma entrada na ilha vermelha.
+    // As bases principais ficam isoladas; para chegar nelas, só pela ponte da ilha.
+    water: [
+      {
+        id: "foz-azul",
+        from: [20, 0],
+        to: [20, 46],
+        width: 5,
+        bridges: [{ x: 17.5, y: 10, w: 5, h: 3 }],
+      },
+      {
+        id: "rio-parana",
+        from: [50, 0],
+        to: [50, 46],
+        width: 7,
+        bridges: [
+          { x: 46, y: 12, w: 8, h: 3 },
+          { x: 46, y: 31, w: 8, h: 3 },
+        ],
+      },
+      {
+        id: "foz-vermelha",
+        from: [80, 0],
+        to: [80, 46],
+        width: 5,
+        bridges: [{ x: 77.5, y: 33, w: 5, h: 3 }],
+      },
+    ],
+    victory: "annihilation",
+    // 50 soldados por lado: a partida é de cerco, não de atrito infinito.
+    troopPool: 50,
+    // Base de 3000: 50 soldados conseguem derrubá-la com composição combinada,
+    // mas não com infantaria pura — o mapa exige escolha de força, não spam.
+    baseHp: 3000,
+    // Resistência de campanha: no teatro de ilhas as unidades aguentam mais fogo,
+    // porque a travessia é longa e a defesa da base é pesada.
+    unitHp: 1.35,
     routes: standardRoutes(),
     frontiers: standardFrontiers(standardTerritories()),
-    deployZone: { blue: { ...BLUE_ZONE }, red: { ...RED_ZONE } },
+    deployZone: {
+      blue: { x: 2, y: 2, w: 16, h: 20 },
+      red: { x: 82, y: 24, w: 16, h: 20 },
+    },
   },
   {
     id: "arena-fortificada",
@@ -1763,6 +1803,22 @@ function toWorldArena(a: Arena): Arena {
     territories: a.territories.map((t) => ({ ...t, x: sx(t.x), y: dy(t.y) })),
     structures: a.structures.map((s) => ({ ...s, x: sx(s.x), y: dy(s.y) })),
     obstacles: a.obstacles.map((o) => ({ ...o, x: sx(o.x), y: dy(o.y) })),
+    water: (a.water ?? []).map((w) => {
+      const vertical = Math.abs(w.to[1] - w.from[1]) >= Math.abs(w.to[0] - w.from[0]);
+      const widthScale = vertical ? sx(1) - sx(0) : dy(1) - dy(0);
+      return {
+        ...w,
+        from: [sx(w.from[0]), dy(w.from[1])] as [number, number],
+        to: [sx(w.to[0]), dy(w.to[1])] as [number, number],
+        width: w.width * widthScale,
+        bridges: w.bridges.map((b) => ({
+          x: sx(b.x),
+          y: dy(b.y),
+          w: sx(b.x + b.w) - sx(b.x),
+          h: dy(b.y + b.h) - dy(b.y),
+        })),
+      };
+    }),
     routes: a.routes.map((r) => ({
       from: [sx(r.from[0]), dy(r.from[1])] as [number, number],
       to: [sx(r.to[0]), dy(r.to[1])] as [number, number],

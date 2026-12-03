@@ -32,6 +32,7 @@ import {
   type MissionDef,
 } from "@/game/battle/missions";
 import { useBattle, type UseBattle } from "@/game/battle/useBattle";
+import type { CameraView } from "@/game/battle/world";
 import { useBattleAudio } from "@/game/battle/useBattleAudio";
 import { isAudioMuted, primeAudio, setAudioMuted } from "@/game/battle/audio";
 import type {
@@ -61,6 +62,18 @@ interface Setup {
   difficulty: Difficulty;
 }
 
+/** Tela cheia automática: chamada no clique de "Iniciar operação" (gesto do usuário). */
+function enterBattleFullscreen(): void {
+  if (typeof document === "undefined") return;
+  if (document.fullscreenElement) return;
+  try {
+    const result = document.documentElement.requestFullscreen?.();
+    if (result) void result.catch(() => {});
+  } catch {
+    /* navegador bloqueou: o botão de tela cheia continua disponível */
+  }
+}
+
 export interface BattleScreenProps {
   initialMissionId?: string | undefined;
   initialDifficulty?: Difficulty | undefined;
@@ -83,6 +96,16 @@ export function BattleScreen(props: BattleScreenProps) {
   // Cada nova tentativa ("Repetir operação") remonta a batalha viva com um novo id,
   // reiniciando estado/tempo. Sem isso o botão não fazia nada.
   const [runId, setRunId] = useState(0);
+
+  // Em campanha/PvP a batalha pode abrir sem passar pela preparação; o primeiro
+  // toque/tecla entra em tela cheia (o navegador exige um gesto).
+  useEffect(() => {
+    if (phase !== "batalha") return;
+    enterBattleFullscreen();
+    const onFirst = () => enterBattleFullscreen();
+    window.addEventListener("pointerdown", onFirst, { once: true });
+    return () => window.removeEventListener("pointerdown", onFirst);
+  }, [phase]);
 
   const config: BattleConfig | null = useMemo(() => {
     if (props.presetConfig) return props.presetConfig;
@@ -141,6 +164,7 @@ export function BattleScreen(props: BattleScreenProps) {
           initialDifficulty={props.initialDifficulty}
           onExit={props.onExit}
           onStart={(s) => {
+            enterBattleFullscreen();
             setSetup(s);
             setPhase("batalha");
           }}
@@ -260,6 +284,28 @@ export function BattleView({
     if (document.fullscreenElement) void document.exitFullscreen();
     else void document.documentElement.requestFullscreen?.();
   }, []);
+  // CÂMERA: a vista aérea mostra o mapa pintado sem o achatamento da mesa inclinada.
+  // A preferência fica salva; quem gosta da perspectiva 3D volta com um clique.
+  const [view, setView] = useState<CameraView>(() => {
+    if (typeof window === "undefined") return "table";
+    try {
+      const saved = window.localStorage.getItem("sovereign:battle-view");
+      return saved === "table" || saved === "aerial" ? saved : "table";
+    } catch {
+      return "table";
+    }
+  });
+  const toggleView = useCallback(() => {
+    setView((v) => {
+      const next: CameraView = v === "aerial" ? "table" : "aerial";
+      try {
+        window.localStorage.setItem("sovereign:battle-view", next);
+      } catch {
+        // armazenamento bloqueado: a escolha vale só para esta sessão
+      }
+      return next;
+    });
+  }, []);
   useBattleAudio(state, soundOn && !battle.paused);
   // Seleção da OPERAÇÃO: quantas unidades de cada carta (1 clique = +1). O envio é
   // em lote, de uma base escolhida para um destino clicado. Nada de mão rotativa.
@@ -327,7 +373,10 @@ export function BattleView({
   const addCard = useCallback(
     (cardId: string) => {
       const cost = battle.costOf(cardId);
-      if (state[me].command - spent < cost) return;
+      if (state[me].command - spent < cost) {
+        toast.error("Sov insuficiente para esta carta.");
+        return;
+      }
       // Primeira carta da operação: a origem padrão é a base principal (nº 1).
       setOriginId((o) => o ?? bases[0]?.id ?? null);
       setCounts((cur) => ({ ...cur, [cardId]: (cur[cardId] ?? 0) + 1 }));
@@ -365,6 +414,21 @@ export function BattleView({
       clearSelection();
     },
     [battle, counts, destination, originId, totalUnits, clearSelection],
+  );
+
+  // ARRASTAR CARTA → MAPA: envia UMA unidade daquela carta para o ponto solto. É o atalho
+  // direto para quem joga no PC; no celular o fluxo de toque (carta → mapa) continua.
+  const handleDropCard = useCallback(
+    (cardId: string, x: number, y: number, target?: DeployTarget) => {
+      const origin = originId ?? bases[0]?.id;
+      const res = battle.sendBatch([{ cardId, count: 1 }], x, y, origin, target);
+      if (!res.ok) {
+        toast.error(res.error ?? "Envio recusado.");
+        return;
+      }
+      if (origin) setOriginId(origin);
+    },
+    [battle, bases, originId],
   );
 
   // CHANCELER em campo (aliado): habilita o CONTROLE DIRETO (setas no PC, analógico no
@@ -600,6 +664,9 @@ export function BattleView({
           destination={destination}
           onPickOrigin={setOriginId}
           onPickDestination={handlePickDestination}
+          view={view}
+          onCancelOperation={clearSelection}
+          onDropCard={handleDropCard}
         />
 
         {/* Primeira mobilização: o combate já corre e o dock de cartas fica no rodapé.
@@ -633,6 +700,13 @@ export function BattleView({
             <FrontLineScore state={state} localSide={me} />
             <div className="flex items-center gap-1.5">
               <button
+                onClick={toggleView}
+                title={view === "aerial" ? "Voltar à mesa em perspectiva" : "Ver o mapa de cima"}
+                className="border border-border px-2 py-0.5 font-mono text-[10px] uppercase tracking-wider text-muted-foreground transition hover:border-primary hover:text-primary"
+              >
+                {view === "aerial" ? "Mesa 3D" : "Vista aérea"}
+              </button>
+              <button
                 onClick={() => setShowReport(true)}
                 className="border border-border px-2 py-0.5 font-mono text-[10px] uppercase tracking-wider text-muted-foreground transition hover:border-primary hover:text-primary"
               >
@@ -658,7 +732,7 @@ export function BattleView({
                 {battle.paused ? "▶" : "❚❚"}
               </GameButton>
               <div className="flex border border-border">
-                {[1, 2, 3].map((s) => (
+                {[0.5, 0.75, 1, 2, 3].map((s) => (
                   <button
                     key={s}
                     onClick={() => battle.setSpeed(s)}

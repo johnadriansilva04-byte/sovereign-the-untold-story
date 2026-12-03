@@ -1486,7 +1486,13 @@ export function buildBattleConfig(opts: BuildBattleOptions): BattleConfig {
     // EFETIVO: ligado pela tela de batalha (padrão da campanha). Fica fora do
     // `buildBattleConfig` puro para não recalibrar de uma vez as simulações de
     // balanceamento que rodam com o Sov clássico.
-    ...(opts.troopRules ? { troopRules: true, troopPool: opts.troopPool ?? TROOP_POOL } : {}),
+    ...(opts.troopRules
+      ? {
+          troopRules: true,
+          troopPool: opts.troopPool ?? arena.troopPool ?? TROOP_POOL,
+          ...(arena.victory ? { victory: arena.victory } : {}),
+        }
+      : {}),
     ...(bountyCardIds.length > 0 ? { bountyCardIds } : {}),
   };
   if (opts.mission.militaryThreshold !== undefined)
@@ -1517,6 +1523,12 @@ function cloneArena(arena: Arena): Arena {
     })),
     structures: arena.structures.map((s) => ({ ...s })),
     obstacles: arena.obstacles.map((o) => ({ ...o })),
+    water: (arena.water ?? []).map((w) => ({
+      ...w,
+      from: [...w.from] as [number, number],
+      to: [...w.to] as [number, number],
+      bridges: w.bridges.map((b) => ({ ...b })),
+    })),
     routes: arena.routes.map((r) => ({ ...r })),
     frontiers: (arena.frontiers ?? []).map((f) => ({ ...f })),
     deployZone: { blue: { ...arena.deployZone.blue }, red: { ...arena.deployZone.red } },

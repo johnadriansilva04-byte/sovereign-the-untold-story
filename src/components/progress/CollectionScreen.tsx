@@ -3,6 +3,7 @@ import { useMemo, useState } from "react";
 import { cn } from "@/lib/utils";
 import { GameShell } from "@/components/game/shell";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { ForceReadiness } from "@/components/battle/ForceReadiness";
 import {
   allCards,
   cardArmorFraction,
@@ -309,7 +310,13 @@ export function CollectionScreen({ onExit }: { onExit?: (() => void) | undefined
             <div className="grid h-full min-h-0 grid-cols-1 gap-2.5 lg:grid-cols-2">
               <div className="hud-panel hud-corners flex min-h-0 flex-col p-3">
                 <p className="label-mono mb-2">Baralho ativo · {activeDeck.cards.length}/8</p>
-                <div className="grid min-h-0 flex-1 grid-cols-2 content-start gap-2 overflow-y-auto pr-1 sm:grid-cols-3">
+                <ForceReadiness
+                  deck={activeDeck.cards}
+                  owned={ownedCards.map((c) => c.id)}
+                  onSuggest={(cards) => saveDeck({ ...activeDeck, cards })}
+                  compact
+                />
+                <div className="mt-2 grid min-h-0 flex-1 grid-cols-2 content-start gap-2 overflow-y-auto pr-1 sm:grid-cols-3">
                   {ownedCards.map((c) => {
                     const on = activeDeck.cards.includes(c.id);
                     return (
