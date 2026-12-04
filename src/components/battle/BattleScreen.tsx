@@ -697,7 +697,9 @@ export function BattleView({
           </div>
           <div className="pointer-events-auto flex flex-wrap items-center justify-between gap-x-3 gap-y-1 bg-gradient-to-b from-background/70 to-transparent px-2 py-1">
             <CommandBar side={state[me]} compact />
-            <FrontLineScore state={state} localSide={me} />
+            <div className="hidden sm:block">
+              <FrontLineScore state={state} localSide={me} />
+            </div>
             <div className="flex items-center gap-1.5">
               <button
                 onClick={toggleView}
@@ -714,6 +716,7 @@ export function BattleView({
               </button>
               <GameButton
                 variant="ghost"
+                className="hidden sm:inline-flex"
                 aria-label={soundOn ? "Desligar som" : "Ligar som"}
                 onClick={() => {
                   const next = !soundOn;
@@ -731,7 +734,7 @@ export function BattleView({
               >
                 {battle.paused ? "▶" : "❚❚"}
               </GameButton>
-              <div className="flex border border-border">
+              <div className="hidden border border-border sm:flex">
                 {[0.5, 0.75, 1, 2, 3].map((s) => (
                   <button
                     key={s}
@@ -749,6 +752,7 @@ export function BattleView({
               </div>
               <GameButton
                 variant="ghost"
+                className="hidden sm:inline-flex"
                 aria-label={fullscreen ? "Sair da tela cheia" : "Tela cheia"}
                 onClick={toggleFullscreen}
               >

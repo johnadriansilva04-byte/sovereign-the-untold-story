@@ -35,6 +35,34 @@ describe("interface da batalha", () => {
     expect(screen.getByRole("button", { name: /Iniciar operação/ })).toBeInTheDocument();
   });
 
+  it("mobilização no celular: abas, baralho deslizável e ação sempre visível", () => {
+    const original = window.matchMedia;
+    Object.defineProperty(window, "matchMedia", {
+      writable: true,
+      value: (query: string) => ({
+        matches: query.includes("max-width: 1023px"),
+        media: query,
+        onchange: null,
+        addListener: () => {},
+        removeListener: () => {},
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        dispatchEvent: () => {},
+      }),
+    });
+    try {
+      render(<BattlePrep profile={createProfile()} onStart={vi.fn()} />);
+      expect(screen.getByTestId("mobile-mobilization")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /Tropas/ })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /Iniciar operação/ })).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: /Comando/ }));
+      expect(screen.getByText("Comandante")).toBeInTheDocument();
+      expect(screen.getByText("Doutrina militar")).toBeInTheDocument();
+    } finally {
+      Object.defineProperty(window, "matchMedia", { writable: true, value: original });
+    }
+  });
+
   it("monta a partida viva sem erro e mostra HUD, cartas e comandante adversário", () => {
     render(
       <ProfileProvider>

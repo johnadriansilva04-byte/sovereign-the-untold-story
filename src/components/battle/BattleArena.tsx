@@ -1785,7 +1785,7 @@ export function BattleArena({
             Mapa
           </button>
         </div>
-        <div className="pointer-events-auto w-40 border border-border/70 bg-background/80 p-0.5 backdrop-blur-sm">
+        <div className="pointer-events-auto hidden w-40 border border-border/70 bg-background/80 p-0.5 backdrop-blur-sm sm:block">
           <BattleMinimap
             state={state}
             focus={cameraFocus}

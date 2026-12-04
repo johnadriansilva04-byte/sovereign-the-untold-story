@@ -150,7 +150,7 @@ export function HandBar({
   const remaining = side.command - spent;
   return (
     <div className="flex items-stretch gap-2">
-      <div className="grid flex-1 grid-cols-4 gap-1.5 sm:grid-cols-8">
+      <div className="flex flex-1 gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         {side.deck.hand.map((h, slot) => {
           const card = cardMeta(h.cardId);
           const cost = costOf(h.cardId);
@@ -179,7 +179,7 @@ export function HandBar({
               onMouseEnter={() => onHover(card)}
               onMouseLeave={() => onHover(null)}
               className={cn(
-                "relative flex min-w-0 flex-col items-start justify-between gap-0.5 overflow-hidden border bg-gradient-to-b to-transparent px-1.5 py-1 text-left transition",
+                "relative flex min-w-[74px] flex-1 flex-col items-start justify-between gap-0.5 overflow-hidden border bg-gradient-to-b to-transparent px-1.5 py-1 text-left transition",
                 ready && "cursor-grab active:cursor-grabbing",
                 CATEGORY_BG[card.category] ?? "from-card",
                 count > 0

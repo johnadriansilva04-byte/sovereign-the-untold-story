@@ -134,7 +134,7 @@ function BaseBar({ base, tone }: { base: Structure | undefined; tone: string }) 
   const pct = base ? Math.max(0, Math.min(100, (base.hp / base.maxHp) * 100)) : 0;
   const dead = pct <= 0.01;
   return (
-    <div className="h-2 w-14 shrink-0 overflow-hidden border border-border bg-muted sm:w-24">
+    <div className="hidden h-2 w-14 shrink-0 overflow-hidden border border-border bg-muted sm:block sm:w-24">
       <div
         className={cn("h-full transition-[width] duration-200", dead ? "bg-destructive" : tone)}
         style={{ width: `${pct}%` }}
