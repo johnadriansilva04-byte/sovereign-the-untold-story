@@ -230,6 +230,9 @@ export interface Territory {
   owner: Side | "neutro";
   progress: Record<Side, number>; // 0-100
   base?: boolean;
+  /** NÓ ESTRATÉGICO: território central que decide a vantagem. Quem o domina dobra a
+   *  renda territorial e acelera a produção em 25% (ver updateEconomy/updateProduction). */
+  strategic?: boolean;
 }
 
 // Estrutura fixa do motor (base principal, torre defensiva ou base avançada).

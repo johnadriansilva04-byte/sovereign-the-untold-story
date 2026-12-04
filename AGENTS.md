@@ -47,6 +47,11 @@ setBridgeMission — rio nasce bloqueado, retângulo volta a water[].bridges ao 
    (setProduction já aceita nova fila; falta carta de engenheiro especializada e
    UI). Território neutro central = zona que decide vantagem (design pendente:
    renda dobrada? controle de pontes?).
+   DECIDIDO: o "Nó Central" (`t-c`, `Territory.strategic`) dobra a renda
+   territorial e acelera a produção em 25% enquanto um lado o domina
+   (`holdsStrategic` em engine.ts). Especialistas `inf-eng-canhao` e
+   `inf-eng-blindado` assumem o canteiro via `takeoverProduction`, que troca a
+   fila e libera as linhas dos engenheiros comuns.
 4. Visual de cidade: cerca quebrável no contorno, identidade por dono, arruamento;
    minimapa + câmera do mapa gigante seguindo chanceler com retorno suave.
 5. UI de mandatos: menu contextual por tropa (clique na tropa → listinha de

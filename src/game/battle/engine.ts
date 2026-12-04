@@ -2468,7 +2468,10 @@ function updateEconomy(state: BattleState, dt: number): void {
     const cfg = side === "blue" ? state.blue : state.red;
     let held = 0;
     for (const t of state.territories) if (t.owner === side) held += 1;
-    const perTerritory = SOV_PER_TERRITORY * (1 + cfg.economyBonus);
+    // O Nó Central dobra a renda de TODOS os territórios do lado enquanto estiver
+    // sob seu controle: o prêmio paga a linha de suprimento inteira.
+    const strategic = holdsStrategic(state, side);
+    const perTerritory = SOV_PER_TERRITORY * (1 + cfg.economyBonus) * (strategic ? 2 : 1);
     cfg.income = (held * perTerritory) / SOV_TERRITORY_INTERVAL; // Sov/s (para o HUD)
     if (held === 0) {
       cfg.incomeTimer = 0;
@@ -3060,6 +3063,12 @@ function productionLoad(state: BattleState, side: Side, territoryId: string): nu
   return productionLines(state, side, territoryId).length;
 }
 
+/** NÓ ESTRATÉGICO: o centro do teatro. Quem o domina dobra a renda territorial e
+ *  produz 25% mais rápido — a vantagem que compensa a exposição de lutar no meio. */
+export function holdsStrategic(state: BattleState, side: Side): boolean {
+  return state.territories.some((t) => t.strategic && t.owner === side);
+}
+
 /** ORDEM PREDITIVA: programa a missão de uma peça ANTES de ela existir. A ordem fica
  *  na fila do canteiro e é consumida no nascimento da próxima peça compatível. */
 export function queueProductionOrder(
@@ -3249,7 +3258,8 @@ function updateProduction(state: BattleState, u: BattleUnit, dt: number): boolea
   // Obra em andamento: anda enquanto o engenheiro estiver no território.
   const entry = u.producer?.find((p) => p.cardId === u.prodCardId);
   const card = u.prodCardId ? militaryById(u.prodCardId) : null;
-  u.prodProgress = (u.prodProgress ?? 0) + dt;
+  // O Nó Central acelera a linha: 25% menos tempo de obra enquanto o lado o domina.
+  u.prodProgress = (u.prodProgress ?? 0) + dt * (holdsStrategic(state, u.side) ? 1.25 : 1);
   addEffect(state, "build", u.x, u.y, 6, { side: u.side });
   if (u.prodProgress < (entry?.buildTime ?? 30) || !card) return true;
   // CONCLUSÃO: a peça nasce como pelotão próprio junto ao canteiro, ordem de
@@ -3311,6 +3321,44 @@ export function setProduction(
     if (queue.length > 0 || territoryId) assigned += 1;
   }
   return assigned;
+}
+
+/** ESPECIALISTA ASSUME A FÁBRICA: o engenheiro especializado (canhão/blindado) toma
+ *  o canteiro, troca a fila e libera as linhas dos engenheiros comuns que estavam ali
+ *  — a fábrica passa a produzir a especialidade, não uma mistura. Devolve 1 se a
+ *  assunção valeu (0 = sem especialista compatível ou canteiro inválido). */
+export function takeoverProduction(
+  state: BattleState,
+  side: Side,
+  sel: { groupId?: string; unitId?: string },
+  territoryId: string,
+  cardIds: string[],
+): number {
+  const territory = state.territories.find((t) => t.id === territoryId && t.owner === side);
+  if (!territory) return 0;
+  const cfg = side === "blue" ? state.blue : state.red;
+  const specialist = unitsForSelection(state, side, sel).find(
+    (u) => u.alive && u.producer?.some((p) => cardIds.includes(p.cardId)),
+  );
+  if (!specialist) return 0;
+  const queue = cardIds.filter((id) => specialist.producer?.some((p) => p.cardId === id));
+  if (queue.length === 0) return 0;
+  // Engenheiros comuns do mesmo canteiro devolvem a linha: voltam a reparar/construir.
+  for (const u of cfg.units) {
+    if (u.id === specialist.id || u.prodTerritoryId !== territoryId) continue;
+    delete u.prodQueue;
+    delete u.prodCardId;
+    delete u.prodProgress;
+    delete u.prodTerritoryId;
+  }
+  setProduction(state, side, { unitId: specialist.id }, queue, territoryId);
+  pushLog(
+    state,
+    side,
+    "construcao",
+    `${cfg.countryName}: especialista assume a fábrica de ${territory.name} — nova fila de produção.`,
+  );
+  return 1;
 }
 
 // Designa um engenheiro para construir uma ponte. Devolve 1 se alguém aceitou a

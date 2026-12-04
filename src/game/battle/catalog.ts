@@ -278,6 +278,78 @@ export const militaryCards: MilitaryCard[] = [
     squad: { base: 3, perLevel: 0.2, max: 6, spacing: 2.8 },
     role: "Captura territórios e constrói bases avançadas. Repara estruturas aliadas. Postado em território aliado, fabrica tropas.",
   },
+  // ESPECIALISTAS DE FÁBRICA: assumem um canteiro existente e trocam a fila. A tabela
+  // estreita é o preço da especialização — não fabricam infantaria, mas dominam a
+  // categoria que escolheram (canhão ou blindado).
+  {
+    id: "inf-eng-canhao",
+    kind: "militar",
+    name: "Engenheiros de Artilharia",
+    short: "ENG-C",
+    category: "apoio",
+    cost: 24,
+    hp: 180,
+    dmg: 8,
+    speed: 3.2,
+    range: 4.5,
+    cooldown: 1.2,
+    targets: "terra",
+    domain: "terra",
+    radius: 2.2,
+    model: "engenheiro",
+    weapon: {
+      kind: "fuzil",
+      projectileSpeed: 100,
+      splash: 0,
+      arc: false,
+      homing: false,
+      muzzle: 1.4,
+      tracer: true,
+    },
+    builder: true,
+    producer: [
+      { cardId: "art-morteiro", buildTime: 50 },
+      { cardId: "art-canhao", buildTime: 75 },
+      { cardId: "art-obus", buildTime: 75 },
+      { cardId: "def-aa", buildTime: 65 },
+    ],
+    squad: { base: 3, perLevel: 0.2, max: 6, spacing: 2.8 },
+    role: "Especialista em artilharia: assume um canteiro e troca a fila para canhões, obuses e morteiros.",
+  },
+  {
+    id: "inf-eng-blindado",
+    kind: "militar",
+    name: "Engenheiros de Blindados",
+    short: "ENG-B",
+    category: "apoio",
+    cost: 26,
+    hp: 190,
+    dmg: 8,
+    speed: 3.2,
+    range: 4.5,
+    cooldown: 1.2,
+    targets: "terra",
+    domain: "terra",
+    radius: 2.2,
+    model: "engenheiro",
+    weapon: {
+      kind: "fuzil",
+      projectileSpeed: 100,
+      splash: 0,
+      arc: false,
+      homing: false,
+      muzzle: 1.4,
+      tracer: true,
+    },
+    builder: true,
+    producer: [
+      { cardId: "bld-caca-tanques", buildTime: 50 },
+      { cardId: "bld-tanque", buildTime: 50 },
+      { cardId: "bld-vbld", buildTime: 75 },
+    ],
+    squad: { base: 3, perLevel: 0.2, max: 6, spacing: 2.8 },
+    role: "Especialista em blindados: assume um canteiro e troca a fila para tanques e caça-tanques.",
+  },
 
   // --- 5.5 Sniper: infantaria de precisão, alcance longo, tiro lento e forte ---
   {
@@ -949,6 +1021,8 @@ export const CARD_ICON: Record<string, string> = {
   "inf-assalto": "🔫",
   "inf-antitanque": "🚀",
   "inf-engenheiro": "👷",
+  "inf-eng-canhao": "🧑‍🔧",
+  "inf-eng-blindado": "🧰",
   "art-canhao": "💥",
   "art-obus": "🎯",
   "mss-lancador": "🚀",
@@ -1247,6 +1321,7 @@ const terr = (
   y: number,
   radius = 5,
   base = false,
+  strategic = false,
 ): Territory => ({
   id,
   name,
@@ -1256,6 +1331,7 @@ const terr = (
   owner: "neutro",
   progress: { blue: 0, red: 0 },
   ...(base ? { base: true } : {}),
+  ...(strategic ? { strategic: true } : {}),
 });
 
 // Bases principais + duas torres defensivas por lado. A disposição é DIAGONAL: o azul
@@ -1380,8 +1456,10 @@ function standardTerritories(): Territory[] {
     // de ninguém. São o prêmio central — quem as toma ganha posição sem construir.
     terr("bn-n", "Base Neutra Norte", 60, 8, 6, true),
     terr("bn-s", "Base Neutra Sul", 40, 38, 6, true),
-    // Nó central: ponto de expansão clássico (marcador de captura sem base erguida).
-    terr("t-c", "Nó Central", 50, 23, 4.6),
+    // NÓ ESTRATÉGICO central: quem o domina dobra a renda territorial e acelera a
+    // produção em 25%. É o prêmio que decide a partida — não basta ter mais territórios,
+    // é preciso segurar o cruzamento que liga os dois lados.
+    terr("t-c", "Nó Central", 50, 23, 4.6, false, true),
   ];
   for (const [id, name, x, y, r] of blue) {
     list.push(terr(id, name, x, y, r));

@@ -4,11 +4,13 @@ import { arenaById, commanders, startingDeck } from "@/game/battle/catalog";
 import {
   createBattle,
   deploy,
+  holdsStrategic,
   productionLines,
   queueProductionOrder,
   setBridgeMission,
   setProduction,
   stepBattle,
+  takeoverProduction,
 } from "@/game/battle/engine";
 import { buildBattleConfig, defaultNation, missionById } from "@/game/battle/missions";
 import type { BattleConfig, BattleState, BattleUnit, Side } from "@/game/battle/types";
@@ -172,6 +174,46 @@ describe("produção territorial", () => {
     stepBattle(state, 1 / 10);
     expect(productionLines(state, "blue", t1!.id)).toHaveLength(1);
     expect(productionLines(state, "blue", t2!.id)).toHaveLength(1);
+  });
+
+  it("especialista assume a fábrica e troca a fila", () => {
+    const state = createBattle(testConfig());
+    const terr = ownedTerritory(state, "blue");
+    const common = place(state, "blue", "inf-engenheiro", terr.x, terr.y);
+    const specialist = place(state, "blue", "inf-eng-canhao", terr.x + 4, terr.y);
+    setProduction(state, "blue", { unitId: common.id }, ["inf-fuzileiros"], terr.id);
+
+    expect(
+      takeoverProduction(state, "blue", { unitId: specialist.id }, terr.id, ["art-canhao"]),
+    ).toBe(1);
+    expect(common.prodQueue).toBeUndefined();
+    expect(specialist.prodQueue).toEqual(["art-canhao"]);
+    expect(productionLines(state, "blue", terr.id)).toHaveLength(1);
+  });
+
+  it("Nó Central é estratégico, dobra a renda e acelera a produção", () => {
+    const base = createBattle(testConfig());
+    const central = base.territories.find((t) => t.strategic)!;
+    expect(central.id).toBe("t-c");
+    central.owner = "blue";
+    expect(holdsStrategic(base, "blue")).toBe(true);
+    expect(holdsStrategic(base, "red")).toBe(false);
+
+    const withNode = createBattle(testConfig());
+    withNode.territories.find((t) => t.strategic)!.owner = "blue";
+    const withoutNode = createBattle(testConfig());
+    for (const state of [withNode, withoutNode]) {
+      const terr = ownedTerritory(state, "blue");
+      const eng = place(state, "blue", "inf-engenheiro", terr.x, terr.y);
+      setProduction(state, "blue", { unitId: eng.id }, ["inf-fuzileiros"], terr.id);
+    }
+    for (let i = 0; i < 100; i++) {
+      stepBattle(withNode, 1 / 10);
+      stepBattle(withoutNode, 1 / 10);
+    }
+    const fast = withNode.blue.units.find((u) => u.cardId === "inf-engenheiro")!;
+    const slow = withoutNode.blue.units.find((u) => u.cardId === "inf-engenheiro")!;
+    expect(fast.prodProgress).toBeGreaterThan(slow.prodProgress ?? 0);
   });
 
   it("fila respeita a ordem: tanque (60s) só conclui depois do prazo", () => {
