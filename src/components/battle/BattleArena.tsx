@@ -1221,6 +1221,9 @@ export function BattleArena({
         <rect x="0" y="0" width={WORLD_W} height={WORLD_H} fill="url(#groundTex)" />
         <rect x="0" y="0" width={WORLD_W} height={WORLD_H} fill="url(#groundGrain)" />
         <rect x="0" y="0" width={WORLD_W} height={WORLD_H} fill="url(#groundDepth)" />
+        {/* ATMOSFERA: névoa fria no fundo (longe) e luz quente na frente (perto). A
+            câmera inclinada ganha profundidade sem escurecer o centro da leitura. */}
+        <rect x="0" y="0" width={WORLD_W} height={WORLD_H} fill="url(#fieldAtmosphere)" />
         {arena.terrain === "Cidade" && (
           <g opacity={groundArt ? 0.35 : 1}>
             <CityStreets ground={ground} />
@@ -1541,6 +1544,7 @@ export function BattleArena({
           ref={svgRef}
           viewBox={`0 0 ${stageW} ${stageH}`}
           preserveAspectRatio="xMidYMid meet"
+          shapeRendering="geometricPrecision"
           className={cn(
             "h-full w-full touch-none select-none",
             operationActive ? "cursor-crosshair" : "cursor-default",
@@ -1549,6 +1553,7 @@ export function BattleArena({
             transform: cameraMatrix3d(cam, stageW, stageH),
             transformOrigin: "0 0",
             transformStyle: "preserve-3d",
+            willChange: "transform",
             // Seguir o chanceler/voltar ao mapa inteiro desliza em vez de saltar.
             transition: "transform 480ms cubic-bezier(0.2, 0.8, 0.2, 1)",
           }}
@@ -1618,6 +1623,12 @@ export function BattleArena({
               <stop offset="0%" stopColor="oklch(0 0 0)" stopOpacity="0.14" />
               <stop offset="45%" stopColor="oklch(0 0 0)" stopOpacity="0" />
               <stop offset="100%" stopColor="oklch(0 0 0)" stopOpacity="0.14" />
+            </linearGradient>
+            <linearGradient id="fieldAtmosphere" x1="0" y1="0" x2="0.12" y2="1">
+              <stop offset="0%" stopColor="oklch(0.72 0.03 225)" stopOpacity="0.11" />
+              <stop offset="34%" stopColor="oklch(1 0 0)" stopOpacity="0" />
+              <stop offset="70%" stopColor="oklch(0 0 0)" stopOpacity="0" />
+              <stop offset="100%" stopColor="oklch(0.72 0.06 78)" stopOpacity="0.07" />
             </linearGradient>
             {/* Textura de solo: tufos de grama e grãos de terra, sem brilho. */}
             <pattern id="groundTex" width="4" height="4" patternUnits="userSpaceOnUse">
@@ -2320,14 +2331,34 @@ function StructureGlyph({
           strokeDasharray="1 1"
         />
       )}
+      {/* CONTATO: sombra curta no chão ancora a torre mesmo quando o corpo é desenhado
+          em pé. Sem ela a miniatura parecia flutuar sobre a mesa inclinada. */}
+      {s.kind !== "base-principal" && s.kind !== "ninho" && (
+        <ellipse
+          cx={s.x + s.radius * 0.16}
+          cy={s.y + s.radius * 0.5}
+          rx={s.radius * 1.05}
+          ry={s.radius * 0.38}
+          fill="oklch(0 0 0 / 0.34)"
+        />
+      )}
+      {/* Torres, prisões e ninhos são MINIATURAS em pé: sem desfazer o achatamento da
+          câmera, liam como adesivos deitados no mapa. A base principal fica no chão —
+          o pátio e o muro são uma instalação horizontal, não um painel vertical. */}
       {s.kind === "base-principal" ? (
         <BasePrincipalGlyph s={s} color={color} />
-      ) : s.kind === "prisao" ? (
-        <PrisonGlyph s={s} color={color} />
-      ) : s.kind === "ninho" ? (
-        <NinhoGlyph s={s} color={color} />
       ) : (
-        <TowerGlyph s={s} color={color} />
+        <g
+          transform={`translate(${s.x} ${s.y}) ${standMatrix(cam, 0)} translate(${-s.x} ${-s.y})`}
+        >
+          {s.kind === "prisao" ? (
+            <PrisonGlyph s={s} color={color} />
+          ) : s.kind === "ninho" ? (
+            <NinhoGlyph s={s} color={color} />
+          ) : (
+            <TowerGlyph s={s} color={color} />
+          )}
+        </g>
       )}
       {/* dano progressivo */}
       {damaged && <circle cx={s.x} cy={s.y} r={s.radius * 0.6} fill="oklch(0.4 0 0 / 0.4)" />}

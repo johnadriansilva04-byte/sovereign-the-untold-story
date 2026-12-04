@@ -105,27 +105,25 @@ export type FieldOrientation = "landscape" | "portrait";
 /**
  * O campo é LARGO (o eixo de progressão, azul→vermelho, corre da ESQUERDA para a DIREITA),
  * então o encaixe é sempre DEITADO, em qualquer aparelho — inclusive no celular em pé. O que
- * muda entre os dois é só a INCLINAÇÃO da mesa: no palco alto uma inclinação grande espremeria
- * o campo numa faixa estreita, então o retrato usa menos inclinação. Não há giro de 90°.
+ * muda entre os dois é a INCLINAÇÃO da mesa: o retrato inclina mais para o campo ganhar
+ * profundidade e ler como tabuleiro visto de lado, sem girar 90° (o que viraria um diamante).
  */
 export function orientationFor(w: number, h: number): FieldOrientation {
   return h > w ? "portrait" : "landscape";
 }
 
 /**
- * Giro no plano da mesa (graus). Fica em ZERO: com o campo LARGO (WORLD_W ≫ WORLD_H), girar
- * a mesa transformava o retângulo num DIAMANTE que só preenchia ~40% do palco, deixando as
- * pontas vazias. Sem giro, o retângulo encaixa de frente e preenche ~84% da área — o
- * território efetivamente representado cresce dentro do MESMO painel. A diagonal entre as
- * bases (aliada a noroeste, inimiga a sudeste) vem da POSIÇÃO delas no mapa, não da câmera.
+ * Giro no plano da mesa (graus). Um ângulo PEQUENO (-1,5°) tira a leitura de "grade reta"
+ * e dá à mesa a diagonal de um mapa de guerra; girar muito transformaria o retângulo num
+ * DIAMANTE que só preenche parte do palco. O encaixe continua uniforme e sem transbordar.
  */
-export const ROTATE_DEG = 0;
+export const ROTATE_DEG = -1.5;
 
-/** No CELULAR em pé o campo fica RETO, da esquerda para a direita (giro 0): a base aliada à
- * esquerda e a inimiga à direita, sem a diagonal — é o que o jogador espera num celular. A
- * inclinação fica pequena (20°) só para dar um pouco de profundidade, sem espremer o campo. */
-export const ROTATE_DEG_PORTRAIT = 0;
-export const TILT_DEG_PORTRAIT = 20;
+/** No CELULAR em pé a mesa ganha uma diagonal curta (-4°) e uma inclinação maior (44°):
+ *  o campo deixa de parecer um mapa visto de cima e passa a ler como tabuleiro em
+ *  perspectiva, com as torres em pé. O encaixe por largura mantém o mapa inteiro visível. */
+export const ROTATE_DEG_PORTRAIT = -4;
+export const TILT_DEG_PORTRAIT = 44;
 
 /** Faixa de inclinação aceitável da mesa (graus). Dentro dela o encaixe é calculado para a
  *  projeção casar com a RAZÃO do palco; fora dela o campo é o mais largo (ou mais alto) que
@@ -140,7 +138,7 @@ export const TILT_MAX_DEG = 75;
  * palco, o campo preenche LARGURA e ALTURA de fora a fora em qualquer tela — sem sobrar faixa
  * lateral (palco largo) nem faixa superior/inferior (palco alto). O ângulo é limitado à faixa
  * [40°, 75°] para a mesa nunca virar um risco nem perder a perspectiva de tabuleiro. Em
- * RETRATO a inclinação é fixa e pequena (o campo fica reto, base aliada à esquerda).
+ * RETRATO a inclinação é fixa e maior (44°), com uma diagonal curta, para o campo ler de lado.
  */
 export function tiltForStage(w: number, h: number, orient: FieldOrientation): number {
   if (orient === "portrait") return TILT_DEG_PORTRAIT;
