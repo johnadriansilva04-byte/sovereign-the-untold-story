@@ -104,6 +104,23 @@ export interface ProducerEntry {
   buildTime: number;
 }
 
+/** ORDEM PREDITIVA: missão programada para uma peça que ainda vai sair da fábrica.
+ *  Fica na fila do canteiro até o pelotão nascer; nesse momento o motor aplica a
+ *  ordem e a remove. `cardId` limita a ordem a uma carta específica (sem ele, vale
+ *  para a próxima peça do canteiro). */
+export interface PendingOrder {
+  id: string;
+  side: Side;
+  territoryId: string;
+  cardId?: string;
+  order: Order;
+  x?: number;
+  y?: number;
+  objectiveId?: string;
+  holdAtArrival?: boolean;
+  createdAt: number;
+}
+
 export interface MilitaryCard {
   id: string;
   kind: "militar";
@@ -421,6 +438,9 @@ export interface BattleUnit {
   prodTerritoryId?: string;
   prodCardId?: string; // carta em produção agora
   prodProgress?: number; // segundos de obra decorridos
+  /** GUARNIÇÃO AUTOMÁTICA: instalação pesada que a peça recém-produzida vai tripular.
+   *  Some quando o jogador dá uma ordem explícita (a ordem vence a guarnição). */
+  garrisonStructureId?: string;
   /** PONTE: canteiro de travessia que este engenheiro está construindo. */
   bridgeSiteId?: string;
   /** Tabela de produção copiada da carta do engenheiro (o que ele sabe fabricar). */
@@ -819,6 +839,8 @@ export interface BattleState {
   bridges?: BridgeSite[];
   projectiles: Projectile[];
   effects: VisualEffect[];
+  /** Ordens preditivas esperando a peça nascer no canteiro. */
+  pendingOrders: PendingOrder[];
   log: BattleLogEntry[];
   outcome: BattleOutcome | null;
   reason: string;

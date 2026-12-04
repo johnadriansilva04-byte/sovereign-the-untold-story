@@ -45,6 +45,7 @@ import type {
   HeroStatus,
   Obstacle,
   Order,
+  PendingOrder,
   PrisonCarState,
   Projectile,
   Side,
@@ -282,6 +283,7 @@ export function createBattle(config: BattleConfig): BattleState {
     ...(bridgeSites.length > 0 ? { bridges: bridgeSites } : {}),
     projectiles: [],
     effects: [],
+    pendingOrders: [],
     log: [],
     outcome: null,
     reason: "",
@@ -1747,6 +1749,7 @@ export function assignEscort(
     u.order = "avancar";
     delete u.goalX;
     delete u.goalY;
+    delete u.garrisonStructureId;
     delete u.attackStructureId;
     delete u.attackTerritoryId;
     delete u.targetId;
@@ -1873,6 +1876,7 @@ export function reposition(
   for (const u of targets) {
     delete u.captureDetach;
     delete u.escortId; // uma ordem manual desfaz a escolta
+    delete u.garrisonStructureId;
     delete u.attackStructureId;
     delete u.attackTerritoryId;
     delete u.targetId;
@@ -2383,6 +2387,7 @@ export function issueOrder(
     // Uma ordem explícita do jogador cancela o destino anterior: ele assumiu o controle.
     delete u.goalX;
     delete u.goalY;
+    delete u.garrisonStructureId;
     delete u.attackStructureId;
     delete u.attackTerritoryId;
     if (u.builder && order !== "manter") delete u.buildTerritoryId;
@@ -2785,6 +2790,12 @@ function updateUnit(state: BattleState, u: BattleUnit, dt: number): void {
   // Dirigindo, o chanceler NÃO segue objetivo automático: só o que o jogador mandar.
   if (driving) return;
 
+  // A arma guarnecida foi destruída: o posto acabou e a unidade volta a segurar a área.
+  if (u.garrisonStructureId) {
+    const post = state.structures.find((s) => s.id === u.garrisonStructureId);
+    if (!post || !post.alive) delete u.garrisonStructureId;
+  }
+
   const goal = objectiveFor(state, u);
   if (goal) {
     u.aim = Math.atan2(goal.y - u.y, goal.x - u.x);
@@ -3008,6 +3019,178 @@ function objectiveFor(state: BattleState, u: BattleUnit): { x: number; y: number
   return goalFor(state, u);
 }
 
+/** Uma linha de produção é um engenheiro trabalhando num canteiro. Vários engenheiros
+ *  no mesmo território = várias linhas simultâneas, cada uma com sua própria fila e
+ *  seu próprio relógio de obra. */
+export interface ProductionLine {
+  engineerId: string;
+  cardId?: string;
+  progress: number;
+  buildTime: number;
+  queued: number;
+}
+
+export function productionLines(
+  state: BattleState,
+  side: Side,
+  territoryId: string,
+): ProductionLine[] {
+  const cfg = side === "blue" ? state.blue : state.red;
+  return cfg.units
+    .filter(
+      (u) =>
+        u.alive &&
+        u.producer?.length &&
+        u.prodTerritoryId === territoryId &&
+        (u.prodCardId || (u.prodQueue?.length ?? 0) > 0),
+    )
+    .map((u) => {
+      const entry = u.prodCardId ? u.producer?.find((p) => p.cardId === u.prodCardId) : undefined;
+      return {
+        engineerId: u.id,
+        ...(u.prodCardId ? { cardId: u.prodCardId } : {}),
+        progress: u.prodProgress ?? 0,
+        buildTime: entry?.buildTime ?? 0,
+        queued: u.prodQueue?.length ?? 0,
+      };
+    });
+}
+
+function productionLoad(state: BattleState, side: Side, territoryId: string): number {
+  return productionLines(state, side, territoryId).length;
+}
+
+/** ORDEM PREDITIVA: programa a missão de uma peça ANTES de ela existir. A ordem fica
+ *  na fila do canteiro e é consumida no nascimento da próxima peça compatível. */
+export function queueProductionOrder(
+  state: BattleState,
+  side: Side,
+  territoryId: string,
+  input: Omit<PendingOrder, "id" | "side" | "territoryId" | "createdAt">,
+): string | null {
+  const terr = state.territories.find((t) => t.id === territoryId && t.owner === side);
+  if (!terr) return null;
+  const po: PendingOrder = {
+    id: `po${state.nextId++}`,
+    side,
+    territoryId,
+    createdAt: state.t,
+    ...input,
+  };
+  state.pendingOrders.push(po);
+  const cfg = side === "blue" ? state.blue : state.red;
+  pushLog(
+    state,
+    side,
+    "ordem",
+    `${cfg.countryName} programa ordem para a próxima peça de ${terr.name}.`,
+  );
+  return po.id;
+}
+
+export function cancelProductionOrder(state: BattleState, side: Side, id: string): boolean {
+  const idx = state.pendingOrders.findIndex((p) => p.id === id && p.side === side);
+  if (idx < 0) return false;
+  state.pendingOrders.splice(idx, 1);
+  return true;
+}
+
+function orderLabel(order: Order): string {
+  return {
+    avancar: "Avançar",
+    defender: "Defender",
+    manter: "Manter posição",
+    recuar: "Recuar",
+    capturar: "Capturar alvo",
+  }[order];
+}
+
+function applyPendingOrder(
+  state: BattleState,
+  producer: BattleUnit,
+  born: BattleUnit,
+  cardId: string,
+): boolean {
+  const idx = state.pendingOrders.findIndex(
+    (p) =>
+      p.side === producer.side &&
+      p.territoryId === producer.prodTerritoryId &&
+      (!p.cardId || p.cardId === cardId),
+  );
+  if (idx < 0) return false;
+  const po = state.pendingOrders.splice(idx, 1)[0]!;
+  born.order = po.order;
+  if (po.objectiveId) born.objectiveId = po.objectiveId;
+  if (po.x !== undefined && po.y !== undefined) {
+    born.goalX = clamp(po.x, WORLD_X_MIN, WORLD_X_MAX);
+    born.goalY = clamp(po.y, WORLD_Y_MIN, WORLD_Y_MAX);
+    born.holdAtGoal = po.holdAtArrival ?? (po.order === "manter" || po.order === "defender");
+  } else {
+    delete born.goalX;
+    delete born.goalY;
+    born.holdAtGoal = false;
+  }
+  const cfg = producer.side === "blue" ? state.blue : state.red;
+  pushLog(
+    state,
+    producer.side,
+    "ordem",
+    `${cfg.countryName}: ${born.groupLabel ?? "nova tropa"} nasce com ordem preditiva — ${orderLabel(po.order)}.`,
+  );
+  return true;
+}
+
+/** GUARNIÇÃO AUTOMÁTICA: infantaria recém-fabricada não fica parada no pátio. Se há
+ *  uma arma pesada aliada por perto (torre, canhão, base avançada), ela marcha para
+ *  tripular a posição — a não ser que uma ordem preditiva já tenha dado outro destino. */
+function autoGarrison(
+  state: BattleState,
+  producer: BattleUnit,
+  born: BattleUnit,
+  category: UnitCategory,
+): void {
+  if (category !== "infantaria") return;
+  const cfg = born.side === "blue" ? state.blue : state.red;
+  let best: Structure | null = null;
+  let bestScore = Infinity;
+  for (const s of state.structures) {
+    if (!s.alive || s.side !== born.side || s.dmg <= 0 || s.underConstruction) continue;
+    const d = dist(born.x, born.y, s.x, s.y);
+    if (d > 60) continue;
+    const crew = cfg.units.filter(
+      (x) =>
+        x.alive &&
+        !x.hero &&
+        !x.surrendered &&
+        !x.captive &&
+        dist(x.x, x.y, s.x, s.y) <= MANNED_RADIUS + s.radius,
+    ).length;
+    const sameTerritory = Boolean(s.territoryId && s.territoryId === producer.prodTerritoryId);
+    const score = d + crew * 7 + (sameTerritory ? 0 : 14);
+    if (score < bestScore) {
+      bestScore = score;
+      best = s;
+    }
+  }
+  if (!best) return;
+  const crew = cfg.units.filter(
+    (x) => x.alive && !x.hero && dist(x.x, x.y, best!.x, best!.y) <= MANNED_RADIUS + best!.radius,
+  ).length;
+  const angle = (crew * 2.39996) % (Math.PI * 2);
+  const r = best.radius + 2.4 + (crew % 3) * 1.2;
+  born.garrisonStructureId = best.id;
+  born.goalX = clamp(best.x + Math.cos(angle) * r, WORLD_X_MIN, WORLD_X_MAX);
+  born.goalY = clamp(best.y + Math.sin(angle) * r, WORLD_Y_MIN, WORLD_Y_MAX);
+  born.holdAtGoal = true;
+  born.order = "manter";
+  pushLog(
+    state,
+    born.side,
+    "construcao",
+    `${born.groupLabel ?? "Infantaria"} guarnece ${best.name} — arma pesada tripulada.`,
+  );
+}
+
 // PRODUÇÃO TERRITORIAL: o engenheiro postado num território aliado fabrica a fila de
 // peças designada pelo plano de guerra. Cada peça custa o MESMO Sov+efetivo de um
 // lançamento de carta — a fábrica transforma reserva em tropa, não cria do nada. A
@@ -3095,6 +3278,11 @@ function updateProduction(state: BattleState, u: BattleUnit, dt: number): boolea
     "construcao",
     `${cfg.countryName} conclui ${card.name} — ${groupLabel} pronto para ordens.`,
   );
+  // A ordem preditiva vence a guarnição padrão: se o jogador já programou o destino
+  // desta peça, ela nasce marchando. Sem ordem, infantaria procura uma arma pesada.
+  if (!applyPendingOrder(state, u, nu, card.id)) {
+    autoGarrison(state, u, nu, card.category);
+  }
   delete u.prodCardId;
   delete u.prodProgress;
   return true;
@@ -3204,9 +3392,16 @@ function updateBuilder(state: BattleState, u: BattleUnit, dt: number): boolean {
   if (u.producer?.length && !u.prodCardId && (u.prodQueue?.length ?? 0) === 0) {
     const plan = state.config.warPlan?.production?.[u.side];
     if (plan?.length) {
+      // DISTRIBUI AS LINHAS: o engenheiro procura o canteiro aliado com MENOS linhas
+      // ativas; empate resolve pela distância. Assim mais território = mais fábricas
+      // de verdade, em vez de todo mundo se empilhar no canteiro mais próximo.
       const site = state.territories
         .filter((t) => t.owner === u.side)
-        .sort((a, b) => dist(u.x, u.y, a.x, a.y) - dist(u.x, u.y, b.x, b.y))[0];
+        .sort(
+          (a, b) =>
+            productionLoad(state, u.side, a.id) - productionLoad(state, u.side, b.id) ||
+            dist(u.x, u.y, a.x, a.y) - dist(u.x, u.y, b.x, b.y),
+        )[0];
       if (site) {
         setProduction(
           state,

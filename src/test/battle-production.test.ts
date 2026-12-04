@@ -1,7 +1,15 @@
 import { describe, expect, it } from "vitest";
 
 import { arenaById, commanders, startingDeck } from "@/game/battle/catalog";
-import { createBattle, deploy, setBridgeMission, setProduction, stepBattle } from "@/game/battle/engine";
+import {
+  createBattle,
+  deploy,
+  productionLines,
+  queueProductionOrder,
+  setBridgeMission,
+  setProduction,
+  stepBattle,
+} from "@/game/battle/engine";
 import { buildBattleConfig, defaultNation, missionById } from "@/game/battle/missions";
 import type { BattleConfig, BattleState, BattleUnit, Side } from "@/game/battle/types";
 
@@ -61,7 +69,11 @@ describe("produção territorial", () => {
     expect(assigned).toBe(1);
 
     // Fuzileiro leva 30s de obra — roda o motor até concluir (margem generosa).
-    for (let i = 0; i < 60 * 45 && !state.blue.units.some((u) => u.cardId === "inf-fuzileiros"); i++) {
+    for (
+      let i = 0;
+      i < 60 * 45 && !state.blue.units.some((u) => u.cardId === "inf-fuzileiros");
+      i++
+    ) {
       stepBattle(state, 1 / 10);
     }
     const produced = state.blue.units.filter((u) => u.alive && u.cardId === "inf-fuzileiros");
@@ -72,6 +84,94 @@ describe("produção territorial", () => {
     // Custou efetivo (homens) — a fábrica não cria do nada.
     expect(state.blue.troops).toBeLessThan(troopsBefore);
     expect(state.blue.units.filter((u) => u.alive).length).toBeGreaterThan(unitsBefore);
+  });
+
+  it("duas linhas no mesmo canteiro produzem em paralelo", () => {
+    const state = createBattle(testConfig());
+    const terr = ownedTerritory(state, "blue");
+    const e1 = place(state, "blue", "inf-engenheiro", terr.x - 4, terr.y);
+    const e2 = place(state, "blue", "inf-engenheiro", terr.x + 4, terr.y);
+    setProduction(state, "blue", { unitId: e1.id }, ["inf-fuzileiros"], terr.id);
+    setProduction(state, "blue", { unitId: e2.id }, ["inf-fuzileiros"], terr.id);
+
+    expect(productionLines(state, "blue", terr.id)).toHaveLength(2);
+    for (
+      let i = 0;
+      i < 60 * 45 &&
+      state.blue.units.filter((u) => u.alive && u.cardId === "inf-fuzileiros").length < 2;
+      i++
+    ) {
+      stepBattle(state, 1 / 10);
+    }
+    const produced = state.blue.units.filter((u) => u.alive && u.cardId === "inf-fuzileiros");
+    expect(produced.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("infantaria produzida auto-garnesse uma arma pesada aliada", () => {
+    const state = createBattle(testConfig());
+    const tower = state.structures.find((s) => s.side === "blue" && s.kind === "torre")!;
+    const terr = ownedTerritory(state, "blue");
+    const eng = place(state, "blue", "inf-engenheiro", tower.x, tower.y);
+    setProduction(state, "blue", { unitId: eng.id }, ["inf-fuzileiros"], terr.id);
+
+    for (
+      let i = 0;
+      i < 60 * 45 && !state.blue.units.some((u) => u.alive && u.cardId === "inf-fuzileiros");
+      i++
+    ) {
+      stepBattle(state, 1 / 10);
+    }
+    const produced = state.blue.units.find((u) => u.alive && u.cardId === "inf-fuzileiros")!;
+    expect(produced.garrisonStructureId).toBeTruthy();
+    const garrison = state.structures.find((s) => s.id === produced.garrisonStructureId)!;
+    expect(garrison.side).toBe("blue");
+    expect(garrison.dmg).toBeGreaterThan(0);
+    expect(produced.order).toBe("manter");
+    expect(produced.goalX).toBeTypeOf("number");
+  });
+
+  it("ordem preditiva define o destino da peça antes de ela nascer", () => {
+    const state = createBattle(testConfig());
+    const terr = ownedTerritory(state, "blue");
+    const eng = place(state, "blue", "inf-engenheiro", terr.x, terr.y);
+    const targetX = terr.x + 12;
+    const targetY = terr.y + 9;
+    const orderId = queueProductionOrder(state, "blue", terr.id, {
+      cardId: "inf-fuzileiros",
+      order: "avancar",
+      x: targetX,
+      y: targetY,
+    });
+    expect(orderId).toBeTruthy();
+    setProduction(state, "blue", { unitId: eng.id }, ["inf-fuzileiros"], terr.id);
+
+    for (
+      let i = 0;
+      i < 60 * 45 && !state.blue.units.some((u) => u.alive && u.cardId === "inf-fuzileiros");
+      i++
+    ) {
+      stepBattle(state, 1 / 10);
+    }
+    const produced = state.blue.units.find((u) => u.alive && u.cardId === "inf-fuzileiros")!;
+    expect(produced.order).toBe("avancar");
+    expect(produced.goalX).toBeTypeOf("number");
+    expect(produced.goalY).toBeTypeOf("number");
+    expect(produced.garrisonStructureId).toBeUndefined();
+    expect(state.pendingOrders).toHaveLength(0);
+  });
+
+  it("engenheiros automáticos distribuem as linhas entre canteiros", () => {
+    const cfg = testConfig({ warPlan: { production: { blue: ["inf-fuzileiros"], red: [] } } });
+    const state = createBattle(cfg);
+    const [t1, t2] = state.territories;
+    t1!.owner = "blue";
+    t2!.owner = "blue";
+    place(state, "blue", "inf-engenheiro", t1!.x, t1!.y);
+    place(state, "blue", "inf-engenheiro", t2!.x, t2!.y);
+
+    stepBattle(state, 1 / 10);
+    expect(productionLines(state, "blue", t1!.id)).toHaveLength(1);
+    expect(productionLines(state, "blue", t2!.id)).toHaveLength(1);
   });
 
   it("fila respeita a ordem: tanque (60s) só conclui depois do prazo", () => {
