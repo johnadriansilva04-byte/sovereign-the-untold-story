@@ -251,9 +251,32 @@ export const militaryCards: MilitaryCard[] = [
       tracer: true,
     },
     builder: true,
+    // PRODUÇÃO TERRITORIAL: postado num território aliado, o engenheiro fabrica a
+    // tropa da fila — cada tipo tem seu tempo de obra (quanto mais pesada a peça,
+    // mais tempo de fábrica). É ele quem transforma território conquistado em
+    // exército novo.
+    producer: [
+      { cardId: "inf-fuzileiros", buildTime: 30 },
+      { cardId: "inf-assalto", buildTime: 35 },
+      { cardId: "inf-antitanque", buildTime: 40 },
+      { cardId: "inf-sniper", buildTime: 60 },
+      { cardId: "art-morteiro", buildTime: 60 },
+      { cardId: "bld-caca-tanques", buildTime: 60 },
+      { cardId: "art-canhao", buildTime: 90 },
+      { cardId: "art-obus", buildTime: 90 },
+      { cardId: "mss-lancador", buildTime: 75 },
+      { cardId: "mss-lmf", buildTime: 120 },
+      { cardId: "bld-tanque", buildTime: 60 },
+      { cardId: "bld-vbld", buildTime: 90 },
+      { cardId: "rec-drone", buildTime: 45 },
+      { cardId: "rec-drone-combate", buildTime: 60 },
+      { cardId: "def-aa", buildTime: 75 },
+      { cardId: "def-fortificacao", buildTime: 90 },
+      { cardId: "apo-posto", buildTime: 45 },
+    ],
     // Equipe de engenharia: 3 no nível 1, teto de 6 (trabalham juntos na mesma obra).
     squad: { base: 3, perLevel: 0.2, max: 6, spacing: 2.8 },
-    role: "Captura territórios e constrói bases avançadas. Repara estruturas aliadas.",
+    role: "Captura territórios e constrói bases avançadas. Repara estruturas aliadas. Postado em território aliado, fabrica tropas.",
   },
 
   // --- 5.5 Sniper: infantaria de precisão, alcance longo, tiro lento e forte ---

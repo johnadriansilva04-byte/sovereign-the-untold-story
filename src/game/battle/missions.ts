@@ -13,6 +13,7 @@ import {
 } from "./catalog";
 import { aiParamsAt } from "@/game/progress/catalog";
 import { TROOP_POOL } from "./troops";
+import { enemyDoctrineForChapter } from "./doctrines";
 import type {
   AiDifficulty,
   Arena,
@@ -1504,6 +1505,29 @@ export function buildBattleConfig(opts: BuildBattleOptions): BattleConfig {
   if (opts.mission.operational !== undefined) config.operationalTarget = opts.mission.operational;
   if (opts.aiDifficulty !== undefined) config.aiDifficulty = opts.aiDifficulty;
   if (opts.prizeCardId) config.prizeCardId = opts.prizeCardId;
+  // DOUTRINA DO ADVERSÁRIO: cada bloco de capítulos tem uma estratégia própria —
+  // o jogador aprende a lê-la e a contra-jogá-la (ver doctrines.ts).
+  const doctrine = enemyDoctrineForChapter(opts.chapterNumber);
+  if (doctrine) config.enemyDoctrine = doctrine.id;
+  // PLANO DE GUERRA: no modo de efetivo, os dois lados entram com a mesma rotação de
+  // produção pré-estabelecida — infantaria barata e rápida, blindado como peça
+  // pesada, apoio quando a fase pede. Os engenheiros executam sozinhos; a diferença
+  // entre os lados é QUEM domina território para fabricar (ver engine.updateProduction).
+  if (opts.troopRules) {
+    const rotation = [
+      "inf-fuzileiros",
+      "inf-fuzileiros",
+      "inf-assalto",
+      "bld-tanque",
+      "inf-fuzileiros",
+      "art-morteiro",
+      "inf-antitanque",
+      "bld-tanque",
+      "inf-fuzileiros",
+      "rec-drone",
+    ];
+    config.warPlan = { production: { blue: [...rotation], red: [...rotation] } };
+  }
   return config;
 }
 

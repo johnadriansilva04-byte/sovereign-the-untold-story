@@ -80,6 +80,11 @@ export interface WeaponSpec {
   homing: boolean; // persegue o alvo em movimento
   muzzle: number; // deslocamento do ponto de origem do disparo
   tracer?: boolean; // raio instantâneo (fuzil/automática)
+  // DISPERSÃO: desvio padrão do ponto de impacto, em unidades de mundo a 30 de
+  // distância do alvo (cresce linearmente com a distância). 0/undefined usa o
+  // padrão do tipo de arma. Armas de precisão (fuzil, ATGM) erram pouco; morteiros
+  // e canhões de campanha erram bastante — e é isso que dá valor ao terreno.
+  dispersion?: number;
 }
 
 // Uma carta militar representa uma FORÇA, não um único personagem. O tamanho da força
@@ -89,6 +94,14 @@ export interface SquadSpec {
   perLevel: number; // unidades adicionais por nível acima de 1
   max: number; // teto de unidades (protege desempenho e equilíbrio)
   spacing: number; // espaçamento da formação visual (unidades de mundo)
+}
+
+// PRODUÇÃO TERRITORIAL: o que uma unidade-engenheiro fabrica quando está posta num
+// território aliado. Cada entrada é uma carta militar que o canteiro sabe produzir e
+// o tempo de obra em segundos — tanque sai a cada ~60s, fuzileiro a cada ~30s.
+export interface ProducerEntry {
+  cardId: string;
+  buildTime: number;
 }
 
 export interface MilitaryCard {
@@ -110,6 +123,8 @@ export interface MilitaryCard {
   weapon: WeaponSpec;
   // engenharia: constrói/repara bases avançadas
   builder?: boolean;
+  // produção territorial: unidades que este engenheiro fabrica em território aliado
+  producer?: ProducerEntry[];
   // alvos preferenciais (IA) — ex.: antitanque prioriza blindados
   priority?: UnitCategory[];
   // CICLO DE CONTRAPESOS: multiplicadores de dano contra cada categoria inimiga.
@@ -382,6 +397,14 @@ export interface BattleUnit {
   targetId?: string; // alvo atual (unidade)
   targetStructureId?: string; // alvo atual (estrutura)
   buildTerritoryId?: string; // território onde o engenheiro constrói
+  /** PRODUÇÃO: fila de cartas que o engenheiro fabrica no território `prodTerritoryId`.
+   *  Enquanto a fila não esvazia, a unidade produz em vez de caçar/construir base. */
+  prodQueue?: string[];
+  prodTerritoryId?: string;
+  prodCardId?: string; // carta em produção agora
+  prodProgress?: number; // segundos de obra decorridos
+  /** Tabela de produção copiada da carta do engenheiro (o que ele sabe fabricar). */
+  producer?: ProducerEntry[];
   /** Canteiro RESERVADO pelo engenheiro enquanto ele MARCHA até lá (antes de iniciar a
    *  obra). Reservar na escolha — e não na chegada — evita que dois construtores elejam o
    *  mesmo território e fiquem empilhados brigando pela separação. */
@@ -456,6 +479,20 @@ export interface BattleUnit {
   // Segundos restantes de fúria: a unidade desce sobre o alvo capturado e ignora a
   // escolta no caminho (usado na caçada de captura).
   frenzy?: number;
+  // SUPRESSÃO: segundos restantes de fogo próximo/incessante. Enquanto suprimida a
+  // unidade atira mais devagar e com dispersão maior — não morre, mas para de ser
+  // letal. É o que faz uma barragem de artilharia parecer perigosa mesmo sem matar.
+  suppressed?: number;
+  // RETIRADA (rout): segundos restantes fugindo do combate em direção à base aliada.
+  // A unidade não atira nem recebe ordens enquanto foge; ao expirar, volta à ordem
+  // que tinha antes de quebrar (routOrder).
+  routed?: number;
+  routOrder?: Order;
+  // Checagem de moral em andamento (hesitação antes da decisão de fugir ou resistir).
+  routCheck?: number;
+  // Velocidade atual (aceleração/frenagem): a unidade não atinge o ritmo máximo num
+  // frame — acelera ao partir e freia ao chegar. Ausente = velocidade máxima.
+  speedCur?: number;
   // nível da carta que originou a unidade (1-15)
   level: number;
   // fração do dano recebido que a unidade IGNORA por ser veterana (0-0,3). Aplicada
@@ -513,7 +550,19 @@ export interface Projectile {
 }
 
 export type EffectKind =
-  "muzzle" | "tracer" | "impact" | "explosion" | "smoke" | "gas" | "fire" | "spark" | "build";
+  | "muzzle"
+  | "tracer"
+  | "impact"
+  | "explosion"
+  | "smoke"
+  | "gas"
+  | "fire"
+  | "spark"
+  | "build"
+  // MARCA DE GUERRA: cratera/queimado persistente deixado por explosões e destruição.
+  // Diferente dos demais efeitos, dura dezenas de segundos — o campo conta a história
+  // da batalha depois que o fogo apagou.
+  | "decal";
 
 export interface VisualEffect {
   id: string;
@@ -626,6 +675,14 @@ export interface BattleConfig {
   operationalTarget?: { controlPointId: string; seconds: number };
   // ajuste do comandante adversário (dificuldade)
   aiDifficulty?: AiDifficulty;
+  // DOUTRINA DE CAMPANHA do adversário (id de doctrines.ts): cada bloco de capítulos
+  // tem uma estratégia reconhecível — pesos próprios e, nas fases marcadas, uma
+  // assinatura comportamental (corredor de ponte, cerco de artilharia, caça).
+  enemyDoctrine?: string;
+  // PLANO DE GUERRA pré-estabelecido: rotação de produção que os engenheiros do lado
+  // executam sozinhos quando postados em território aliado — a "fábrica" da fase.
+  // Sem ele, o engenheiro volta ao comportamento clássico (só construir bases).
+  warPlan?: { production?: Partial<Record<Side, string[]>> };
   // CARTA NOVA do adversário nesta operação: o adversário entra em campo com um COMBOIO
   // blindado que a porta. A unidade é o ALVO DE CAPTURA (visual próprio): abatê-la perde a
   // carta; capturá-la e conduzi-la à base rende a carta ao arsenal — junto com o chanceler

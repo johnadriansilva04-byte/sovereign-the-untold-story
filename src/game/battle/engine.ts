@@ -56,6 +56,7 @@ import type {
   UnitCategory,
   WaterBand,
   VisualEffect,
+  WeaponSpec,
 } from "./types";
 
 // Cartas EQUIPADAS do lado: fixas a partida inteira, na ordem do baralho escolhido
@@ -135,6 +136,50 @@ const SEPARATION_CELL = 12;
 // instantaneamente: ela roda até a direção desejada. Sem este limite, dois corpos muito
 // próximos trocavam o ângulo a cada quadro e a unidade "girava" no lugar.
 const AIM_TURN_RATE = 6.0;
+
+// ---------------------------------------------------------------------------
+// Precisão, supressão e moral
+// ---------------------------------------------------------------------------
+//
+// PRECISÃO: toda arma erra. A dispersão é o desvio padrão do ponto de impacto em
+// unidades de mundo, calibrado a 30 de distância e crescendo linearmente com o
+// alcance. Fuzil e mísseil guiado erram pouco; canhão de campanha e morteiro erram
+// bastante — acertos longos são raros e os erros caem perto do alvo (supressão).
+const DISPERSION_BY_KIND: Partial<Record<WeaponSpec["kind"], number>> = {
+  fuzil: 0.6,
+  automatica: 1.0,
+  drone: 0.9,
+  atgm: 0.4,
+  antiaereo: 0.6,
+  missil: 0.35,
+  canhao: 1.6,
+  obus: 2.2,
+  lmf: 2.2,
+};
+// Folga de acerto: o disparo conta como direto quando o ponto de impacto cai a
+// esta distância da borda do alvo (além do próprio raio dele).
+const HIT_SLACK = 0.9;
+// SUPRESSÃO: explosões e impactos próximos calam a tropa. A unidade suprimida
+// mantém o gatilho, mas atira ~90% mais devagar e com quase o dobro de dispersão.
+const SUPPRESS_MAX = 1.8; // segundos de supressão no centro da explosão
+const SUPPRESS_CD_MULT = 1.45;
+const SUPPRESS_ACC_MULT = 1.5;
+const SUPPRESS_NEAR = 2.0; // alcance extra além do raio da explosão que suprime
+// RETIRADA (rout): unidade muito ferida, sob fogo e sem apoio próximo pode quebrar
+// e fugir para a base aliada. Não é rendição — ela volta a lutar depois de fugir.
+const ROUT_HP = 0.32; // fração de vida que habilita a checagem de moral
+const ROUT_CHECK = 1.6; // segundos de hesitação sob estresse antes de decidir
+const ROUT_SECONDS = 5; // duração da fuga
+const ROUT_COOLDOWN = 9; // tempo sem re-checar depois de resistir
+const ROUT_ISO_RADIUS = 14; // isolamento: aliados do grupo a esta distância
+// ACELERAÇÃO: a unidade não atinge a velocidade de marcha num frame. O chanceler,
+// por ser herói controlado, responde mais rápido que a tropa comum.
+const ACCEL_RATE = 6.5; // unidades de velocidade por segundo ao acelerar
+const ACCEL_HERO = 16;
+const ACCEL_DECEL = 9; // frenagem mais firme que a arrancada
+const BRAKE_DIST = 6; // distância do alvo em que a unidade começa a frear
+const MAX_EFFECTS = 300; // efeitos transitórios simultâneos
+const MAX_DECALS = 150; // marcas de guerra simultâneas
 
 export const other = (s: Side): Side => (s === "blue" ? "red" : "blue");
 
@@ -1593,12 +1638,14 @@ function spawnUnit(
     model: card.model,
     weapon: card.weapon,
     builder: Boolean(card.builder),
+    ...(card.producer ? { producer: card.producer } : {}),
     x,
     y,
     hp: maxHp,
     maxHp,
     dmg: card.dmg * dmgMult,
     speed: card.speed * speedMult * speedJitter(state.nextId),
+    speedCur: 0,
     range: card.range,
     cooldown: card.cooldown,
     readyIn: 0,
@@ -2106,7 +2153,9 @@ function addEffect(
             ? 0.85
             : kind === "tracer"
               ? 0.12
-              : 0.18;
+              : kind === "decal"
+                ? 55
+                : 0.18;
   state.effects.push({
     id: `fx${state.fxSeq++}`,
     kind,
@@ -2117,7 +2166,22 @@ function addEffect(
     ttl,
     ...extra,
   });
-  if (state.effects.length > 260) state.effects.splice(0, state.effects.length - 260);
+  // ORÇAMENTO DE EFEITOS: os transitórios estouram primeiro; as marcas de guerra
+  // (decal) têm cota própria — uma batalha longa não pode apagar o próprio rastro.
+  if (state.effects.length > MAX_EFFECTS) {
+    const idx = state.effects.findIndex((e) => e.kind !== "decal");
+    state.effects.splice(idx >= 0 ? idx : 0, 1);
+  }
+  if (kind === "decal") {
+    let decals = 0;
+    for (const e of state.effects) if (e.kind === "decal") decals += 1;
+    while (decals > MAX_DECALS) {
+      const i = state.effects.findIndex((e) => e.kind === "decal");
+      if (i < 0) break;
+      state.effects.splice(i, 1);
+      decals -= 1;
+    }
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -2465,7 +2529,9 @@ function combatWeight(u: BattleUnit): number {
 // veteranos (nível alto). É uma decisão DETERMINÍSTICA por semente + id, para o motor
 // ser reproduzível nos testes.
 function surrenders(state: BattleState, u: BattleUnit): boolean {
-  if (u.hero || u.prisonCar || u.captive) return false;
+  // O portador da carta-espólio tem doutrina de não-captura: rendê-lo entregaria
+  // a carta ao inimigo — ele luta até o fim ou morre.
+  if (u.hero || u.bounty || u.prisonCar || u.captive) return false;
   // Tropa de elite (nível alto) resiste; recruta cercado se entrega.
   const resist = Math.min(0.75, 0.08 * u.level);
   const roll =
@@ -2523,6 +2589,74 @@ function updateSurrender(state: BattleState, u: BattleUnit, dt: number): void {
   }
 }
 
+// ---------------------------------------------------------------------------
+// RETIRADA (rout): a moral cede quando a tropa está sangrando e sem apoio.
+// ---------------------------------------------------------------------------
+//
+// Diferente da rendição (cerco → prisioneiro), a retirada é FUGA: a unidade corre
+// para a base aliada e volta a lutar ao fim do pânico. Gatilhos: vida abaixo de
+// ROUT_HP combinada a supressão ou dano recente (hitFlash). Veteranos e o chanceler
+// resistem; a decisão usa o mesmo hash determinístico da rendição.
+function updateMorale(state: BattleState, u: BattleUnit, dt: number): void {
+  // O portador da carta-espólio luta até o fim: fugir ou render entregaria a
+  // inteligência capturada — a mesma doutrina de não-captura da rendição.
+  if (u.hero || u.bounty || u.prisonCar || u.captive || u.surrendered) {
+    u.routCheck = 0;
+    return;
+  }
+  const hpRatio = u.hp / u.maxHp;
+  const stressed = hpRatio < ROUT_HP && ((u.suppressed ?? 0) > 0 || u.hitFlash > 0);
+  if (!stressed) {
+    if ((u.routCheck ?? 0) > 0) u.routCheck = 0;
+    return;
+  }
+  u.routCheck = (u.routCheck ?? 0) + dt;
+  if (u.routCheck < ROUT_CHECK) return;
+  // Apoio próximo segura a linha: aliado do MESMO grupo por perto reduz o pânico.
+  // Só conta na hora da decisão — checar todo tick seria O(n²) por passo à toa.
+  const cfg = u.side === "blue" ? state.blue : state.red;
+  let mates = 0;
+  for (const a of cfg.units) {
+    if (a === u || !a.alive || a.surrendered || a.groupId !== u.groupId) continue;
+    if (dist(a.x, a.y, u.x, u.y) <= ROUT_ISO_RADIUS) mates += 1;
+  }
+  const isolated = mates === 0;
+  // Probabilidade de quebrar: cresce com o desespero (pouca vida, supressão, isolamento)
+  // e cai com a veterania. O herói nunca foge; recruta quebra fácil.
+  const p = Math.min(
+    0.85,
+    0.3 + (1 - hpRatio) * 0.55 + (u.suppressed ? 0.15 : 0) + (isolated ? 0.2 : 0) - u.level * 0.03,
+  );
+  const roll = ((hash32(`${state.config.seed}:${u.id}:r${Math.floor(state.t)}`) >>> 0) % 1000) / 1000;
+  if (roll >= p) {
+    u.routCheck = -ROUT_COOLDOWN; // resistiu: não re-decide tão cedo
+    return;
+  }
+  u.routed = ROUT_SECONDS * (0.8 + nextRng(state) * 0.5);
+  u.routOrder = u.order;
+  delete u.targetId;
+  delete u.targetStructureId;
+  delete u.goalX;
+  delete u.goalY;
+  delete u.attackStructureId;
+  delete u.attackTerritoryId;
+  pushLog(
+    state,
+    u.side,
+    "evento",
+    `${u.name} está em retirada — a moral da tropa quebrou.`,
+  );
+}
+
+// Destino da fuga: a base aliada mais próxima (principal ou avançada); sem base,
+// o centro da zona de desdobramento do lado.
+function routDestination(state: BattleState, u: BattleUnit): { x: number; y: number } | null {
+  const base = nearestFriendlyBase(state, u.side, u.x, u.y);
+  if (base) return { x: base.x, y: base.y };
+  const z = state.config.arena.deployZone[u.side];
+  return { x: z.x + z.w / 2, y: z.y + z.h / 2 };
+}
+
 function updateUnit(state: BattleState, u: BattleUnit, dt: number): void {
   if (u.smoke > 0) u.smoke = Math.max(0, u.smoke - dt);
   if (u.hitFlash > 0) u.hitFlash = Math.max(0, u.hitFlash - dt);
@@ -2531,6 +2665,7 @@ function updateUnit(state: BattleState, u: BattleUnit, dt: number): void {
   if (u.readyIn > 0) u.readyIn = Math.max(0, u.readyIn - dt);
   if (u.recoil > 0) u.recoil = Math.max(0, u.recoil - dt * 4);
   if ((u.markTimer ?? 0) > 0) u.markTimer = Math.max(0, (u.markTimer ?? 0) - dt);
+  if ((u.suppressed ?? 0) > 0) u.suppressed = Math.max(0, (u.suppressed ?? 0) - dt);
 
   const friendlySmoke = state.zones.some(
     (z) =>
@@ -2545,6 +2680,27 @@ function updateUnit(state: BattleState, u: BattleUnit, dt: number): void {
   // de combater e permanece como prisioneira até ser recolhida.
   updateSurrender(state, u, dt);
   if (u.surrendered) return;
+
+  // MORAL DE COMBATE: muito ferida e sob fogo, a unidade pode quebrar e fugir.
+  // A decisão é do motor (determinística), não um efeito visual.
+  updateMorale(state, u, dt);
+  if ((u.routed ?? 0) > 0) {
+    u.routed = Math.max(0, (u.routed ?? 0) - dt);
+    const obstacle = obstacleAt(state.config.arena, u.x, u.y);
+    const slow = u.domain === "aereo" ? 1 : (obstacle?.slow ?? 1);
+    const dest = routDestination(state, u);
+    if (dest) {
+      u.aim = Math.atan2(dest.y - u.y, dest.x - u.x);
+      moveToward(state, u, dest.x, dest.y, dt, slow);
+    }
+    if (u.routed <= 0) {
+      // Recuperada a coragem (ou alcançou a retaguarda), volta à ordem anterior.
+      u.order = u.routOrder ?? "avancar";
+      delete u.routOrder;
+      delete u.routCheck;
+    }
+    return;
+  }
 
   if (u.builder && updateBuilder(state, u, dt)) return;
   if (u.heal > 0 && updateSupport(state, u, dt)) return;
@@ -2585,8 +2741,12 @@ function updateUnit(state: BattleState, u: BattleUnit, dt: number): void {
     // entra em alcance, senão gastaria tiros que nunca acertariam.
     if (distToTarget <= u.range + (target.radius ?? 0) && u.readyIn <= 0) {
       fireWeapon(state, u, target);
+      // SUPRESSÃO: sob fogo próximo a cadência cai — a tropa continua atirando,
+      // mas cada vez mais devagar e imprecisa.
+      const suppressed = (u.suppressed ?? 0) > 0 ? SUPPRESS_CD_MULT : 1;
       // FOGO DE SUPRESSÃO (fuzileiros): engajado e no lugar, a cadência sobe 40%.
-      u.readyIn = signatureOf(state, u) === "supressao" ? u.cooldown * 0.6 : u.cooldown;
+      u.readyIn =
+        u.cooldown * (signatureOf(state, u) === "supressao" ? 0.6 : 1) * suppressed;
     }
     // ZONA DE ALCANCE COM FOLGA: a unidade avança até ficar a ENGAGE_STANDOFF do
     // alcance e PARA ali para atirar — não encosta no alvo. O alcance é medido até a
@@ -2830,11 +2990,144 @@ function objectiveFor(state: BattleState, u: BattleUnit): { x: number; y: number
   return goalFor(state, u);
 }
 
+// PRODUÇÃO TERRITORIAL: o engenheiro postado num território aliado fabrica a fila de
+// peças designada pelo plano de guerra. Cada peça custa o MESMO Sov+efetivo de um
+// lançamento de carta — a fábrica transforma reserva em tropa, não cria do nada. A
+// peça nasce junto ao canteiro como pelotão próprio ("Tropa X"), em ordem de
+// guarnição: protege a posição até receber a próxima missão.
+function updateProduction(state: BattleState, u: BattleUnit, dt: number): boolean {
+  const cfg = u.side === "blue" ? state.blue : state.red;
+  const territory = u.prodTerritoryId
+    ? state.territories.find((t) => t.id === u.prodTerritoryId)
+    : null;
+  if (!territory || territory.owner !== u.side) {
+    // Canteiro perdido/sem destino: limpa a missão de produção e volta à engenharia.
+    delete u.prodQueue;
+    delete u.prodCardId;
+    delete u.prodProgress;
+    delete u.prodTerritoryId;
+    return false;
+  }
+  if (!u.prodCardId && (u.prodQueue?.length ?? 0) === 0) {
+    delete u.prodTerritoryId;
+    return false;
+  }
+  // Fora do canteiro: marcha até o centro do território.
+  if (dist(u.x, u.y, territory.x, territory.y) > territory.radius) {
+    u.aim = Math.atan2(territory.y - u.y, territory.x - u.x);
+    moveToward(state, u, territory.x, territory.y, dt, 1);
+    return true;
+  }
+  // Inicia a próxima peça da fila.
+  if (!u.prodCardId) {
+    const next = u.prodQueue?.shift();
+    if (!next) {
+      delete u.prodTerritoryId;
+      return false;
+    }
+    const entry = u.producer?.find((p) => p.cardId === next);
+    const card = militaryById(next);
+    if (!entry || !card || card.kind !== "militar" || card.hero) {
+      pushLog(state, u.side, "evento", `${card?.name ?? next} não pode ser produzido aqui.`);
+      return true;
+    }
+    // A fábrica PARA quando o campo está cheio ou a reserva acabou — a fila espera,
+    // não se perde: quando houver efetivo/Sov de novo, a obra recomeça.
+    const men = (MEN_PER_UNIT[card.category] ?? 10) * Math.max(1, card.squad?.base ?? 1);
+    const sov = effectiveCost(card, cfg.doctrine);
+    const troopRules = state.config.troopRules ?? false;
+    if (aliveUnits(state, u.side) + 1 > MAX_UNITS_PER_SIDE) return true;
+    if (cfg.command < sov || (troopRules && cfg.troops < men)) return true;
+    cfg.command -= sov;
+    if (troopRules) cfg.troops = Math.max(0, cfg.troops - men);
+    u.prodCardId = next;
+    u.prodProgress = 0;
+    pushLog(state, u.side, "construcao", `${cfg.countryName} inicia produção de ${card.name}.`);
+    return true;
+  }
+  // Obra em andamento: anda enquanto o engenheiro estiver no território.
+  const entry = u.producer?.find((p) => p.cardId === u.prodCardId);
+  const card = u.prodCardId ? militaryById(u.prodCardId) : null;
+  u.prodProgress = (u.prodProgress ?? 0) + dt;
+  addEffect(state, "build", u.x, u.y, 6, { side: u.side });
+  if (u.prodProgress < (entry?.buildTime ?? 30) || !card) return true;
+  // CONCLUSÃO: a peça nasce como pelotão próprio junto ao canteiro, ordem de
+  // guarnição — protege a base até o plano de guerra dar a próxima missão.
+  const groupId = `g${state.nextId}`;
+  const groupLabel = nextPlatoonLabel(state, u.side);
+  const nu = spawnUnit(state, u.side, card.id, clamp(u.x + 3, WORLD_X_MIN, WORLD_X_MAX), clamp(u.y + 4, WORLD_Y_MIN, WORLD_Y_MAX), {
+    groupId,
+    groupLabel,
+  });
+  nu.goalX = nu.x;
+  nu.goalY = nu.y;
+  nu.holdAtGoal = true;
+  nu.order = "manter";
+  cfg.units.push(nu);
+  pushLog(
+    state,
+    u.side,
+    "construcao",
+    `${cfg.countryName} conclui ${card.name} — ${groupLabel} pronto para ordens.`,
+  );
+  delete u.prodCardId;
+  delete u.prodProgress;
+  return true;
+}
+
+// Designa a missão de produção de um conjunto de unidades (só engenheiros com
+// tabela de produção aceitam). `cardIds` é a fila na ordem de fabricação;
+// `territoryId` é o canteiro. Devolve quantos engenheiros receberam a missão.
+export function setProduction(
+  state: BattleState,
+  side: Side,
+  sel: { groupId?: string; unitId?: string },
+  cardIds: string[],
+  territoryId?: string,
+): number {
+  const targets = unitsForSelection(state, side, sel).filter(
+    (u) => u.alive && u.builder && u.producer?.length,
+  );
+  let assigned = 0;
+  for (const u of targets) {
+    const queue = cardIds.filter((id) => u.producer?.some((p) => p.cardId === id));
+    u.prodQueue = [...queue];
+    if (territoryId) u.prodTerritoryId = territoryId;
+    delete u.prodCardId;
+    delete u.prodProgress;
+    if (queue.length > 0 || territoryId) assigned += 1;
+  }
+  return assigned;
+}
+
 // Engenheiro: repara estruturas aliadas danificadas e, quando não há reparo a
 // fazer, procura um território conquistado sem base e ergue a instalação. Nunca
 // fica parado: construir → reparar → expandir → repetir enquanto estiver vivo.
 // Retorna true quando consumiu o passo da unidade (trabalho ou deslocamento).
 function updateBuilder(state: BattleState, u: BattleUnit, dt: number): boolean {
+  // 0. PRODUÇÃO: engenheiro com fila designada fabrica tropas no território. Enquanto
+  // produz, ele está vulnerável e não repara/constrói — é a aposta do canteiro.
+  if ((u.prodQueue?.length ?? 0) > 0 || u.prodCardId) {
+    if (updateProduction(state, u, dt)) return true;
+  }
+
+  // PLANO DE GUERRA: sem missão de produção própria, o engenheiro assume o canteiro
+  // automático do lado — o território aliado mais próximo fabrica a rotação da
+  // doutrina. É a fábrica pré-estabelecida: ninguém precisa mandar, a fase já sabe
+  // o que cada canteiro deve produzir.
+  if (u.producer?.length && !u.prodCardId && (u.prodQueue?.length ?? 0) === 0) {
+    const plan = state.config.warPlan?.production?.[u.side];
+    if (plan?.length) {
+      const site = state.territories
+        .filter((t) => t.owner === u.side)
+        .sort((a, b) => dist(u.x, u.y, a.x, a.y) - dist(u.x, u.y, b.x, b.y))[0];
+      if (site) {
+        setProduction(state, u.side, { unitId: u.id }, [...plan, ...plan, ...plan, ...plan], site.id);
+        return true;
+      }
+    }
+  }
+
   // 0. Ordem explícita de reparo: o jogador clicou numa estrutura aliada danificada.
   if (u.attackStructureId) {
     const ordered = state.structures.find((x) => x.id === u.attackStructureId);
@@ -3144,6 +3437,19 @@ function signatureOf(state: BattleState, u: BattleUnit): ActiveSignatureId | nul
   return activeSignature(u.cardId)?.id ?? null;
 }
 
+// Desvio padrão do impacto: dispersão da arma escalada pela distância do alvo e
+// pela supressão do atirador. O erro em si é triangular (soma de dois uniformes
+// do RNG determinístico) — nem sempre no centro, nem sempre no limite.
+function dispersionSigma(u: BattleUnit, w: WeaponSpec, distTo: number): number {
+  const base = w.dispersion ?? DISPERSION_BY_KIND[w.kind] ?? 0.3;
+  return base * (distTo / 30) * ((u.suppressed ?? 0) > 0 ? SUPPRESS_ACC_MULT : 1);
+}
+
+function spreadOffset(state: BattleState, sigma: number): number {
+  if (sigma <= 0) return 0;
+  return (nextRng(state) - 0.5 + (nextRng(state) - 0.5)) * sigma;
+}
+
 function fireWeapon(state: BattleState, u: BattleUnit, target: TargetRef): void {
   const w = u.weapon;
   const angle = Math.atan2(target.y - u.y, target.x - u.x);
@@ -3161,9 +3467,34 @@ function fireWeapon(state: BattleState, u: BattleUnit, target: TargetRef): void 
   u.recoil = 1;
   addEffect(state, "muzzle", mx, my, u.radius * 0.8, { side: u.side });
 
+  // PRECISÃO: a arma não acerta o centro do alvo — o ponto de impacto erra em torno
+  // dele conforme a dispersão, a distância e a supressão do atirador. O acerto direto
+  // exige que o erro caia dentro do raio do alvo (+ folga); fora disso é tiro que
+  // passa perto — e perto também cala (supressão).
+  const sigma = dispersionSigma(u, w, dist(u.x, u.y, target.x, target.y));
+  const aimX = target.x + spreadOffset(state, sigma);
+  const aimY = target.y + spreadOffset(state, sigma);
+  const missDist = dist(aimX, aimY, target.x, target.y);
+  const directHit = missDist <= target.radius + HIT_SLACK;
+  // RASPÃO: o erro que passa perto ainda fere — estilhaço e pressão de gases não
+  // perdoam. Sem isto, cada metro de dispersão virava letalidade zero e as batalhas
+  // longas nunca terminavam (foi o que desequilibrou a campanha inteira).
+  const nearMiss = !directHit && missDist <= target.radius + HIT_SLACK + 1.8;
+
   if (w.tracer) {
-    addEffect(state, "tracer", mx, my, 0, { x2: target.x, y2: target.y, side: u.side });
-    applyHit(state, u, target, dmg, target.x, target.y, u.dmgVs);
+    addEffect(state, "tracer", mx, my, 0, { x2: aimX, y2: aimY, side: u.side });
+    if (directHit) {
+      applyHit(state, u, target, dmg, aimX, aimY, u.dmgVs);
+    } else if (nearMiss) {
+      applyHit(state, u, target, dmg * 0.35, aimX, aimY, u.dmgVs);
+      addEffect(state, "smoke", aimX, aimY, 0.7);
+    } else {
+      // TIRO QUE PASSA: o rastro termina no erro — poeira no chão e supressão em quem
+      // estava perto. Fuzil de trincheira erra, mas o zumbido continua assustando.
+      addEffect(state, "impact", aimX, aimY, 0.8);
+      addEffect(state, "smoke", aimX, aimY, 0.7);
+      suppressNearMiss(state, aimX, aimY);
+    }
     // GRANADA DE ASSALTO: a cada 4º disparo a explosão atinge o grupo inimigo ao redor
     // do alvo, não só a unidade mirada.
     if (sig === "granada" && u.shots % 4 === 0) {
@@ -3222,20 +3553,21 @@ function fireWeapon(state: BattleState, u: BattleUnit, target: TargetRef): void 
   if (w.kind === "lmf") {
     // Salva de foguetes: o dano é DIVIDIDO entre os foguetes. Sem isso, cada foguete
     // aplicava o dano cheio e a salva multiplicava o poder por 5 (dizimava infantaria).
+    // O centro da salva herda o erro de pontaria da peça; cada foguete ainda espalha.
     const rockets = 5;
     const shotDmg = dmg / rockets;
     for (let i = 0; i < rockets; i++) {
       const spread = (i - 2) * 2.2;
       const jitter = (nextRng(state) - 0.5) * 2;
-      create(target.x + spread + jitter, target.y + jitter, shotDmg);
+      create(aimX + spread + jitter, aimY + jitter, shotDmg);
     }
   } else if (sig === "rajada" && u.shots % 5 === 0) {
     // RAJADA DE TRÊS (canhão de campanha): a cada 5º disparo, três granadas em leque.
     for (let i = -1; i <= 1; i++) {
-      create(target.x + i * 2.8, target.y + Math.abs(i) * 1.6, dmg * 0.6);
+      create(aimX + i * 2.8, aimY + Math.abs(i) * 1.6, dmg * 0.6);
     }
   } else {
-    create(target.x, target.y, dmg);
+    create(aimX, aimY, dmg);
   }
 }
 
@@ -3253,6 +3585,8 @@ function applyHit(
     const e = findUnit(state, target.id);
     if (e && e.alive) {
       damageUnit(state, e, dmg, source, dmgVs);
+      // SER ATINGIDO CALA: mesmo sem explosão, o impacto direto suprime um instante.
+      e.suppressed = Math.max(e.suppressed ?? 0, 0.6);
       // MARCA ALVO (drone de combate): o marcado leva +25% de toda a força por 6 s.
       if (sig === "marca") e.markTimer = 6;
       addEffect(state, "impact", e.x, e.y, e.radius * 0.6);
@@ -3262,6 +3596,9 @@ function applyHit(
     if (s && s.alive) {
       // DEMOLIÇÃO (engenheiros): obra parada cai na metade do tempo.
       damageStructure(state, s, sig === "demolicao" ? dmg * 2 : dmg, source);
+      // FOGO DIRETO DELATA: atirar numa instalação revela o atirador por instantes —
+      // clarão e estrondo não se escondem.
+      source.revealed = Math.max(source.revealed ?? 0, 5);
       addEffect(state, "impact", hx, hy, 2);
     }
   }
@@ -3333,12 +3670,36 @@ function intercept(state: BattleState, p: Projectile): boolean {
 function explode(state: BattleState, p: Projectile): void {
   p.alive = false;
   const enemy = other(p.side);
-  const radius = p.splash > 0 ? p.splash : 1.4;
+  // Projétil sem área (tiro direto que errou o centro) só fere quem está BEM perto:
+  // sem isso, qualquer raspão do raio generoso aplicava dano cheio e o erro de
+  // pontaria não mudava nada.
+  const radius = p.splash > 0 ? p.splash : 0.9;
   addEffect(state, p.splash > 0 ? "explosion" : "impact", p.x, p.y, radius);
   // Fumaça em TODA detonação: o impacto de fuzil levanta poeira, o obus deixa
   // coluna de fumaça. É o que dá peso ao combate e diferencia calibres.
   addEffect(state, "smoke", p.x, p.y, radius * (p.splash > 0 ? 1.25 : 0.7));
   if (p.splash > 0) addEffect(state, "spark", p.x, p.y, radius * 0.5);
+  // MARCA DE GUERRA: explosões grandes deixam cratera/queimado no campo por dezenas
+  // de segundos — o teatro conta a batalha depois que o fogo apaga.
+  if (p.splash >= 2.5) {
+    addEffect(state, "decal", p.x, p.y, p.splash * 0.85, { ttl: 55, remaining: 55 });
+  }
+
+  // SUPRESSÃO: a explosão não precisa matar para calar — quem está perto fica
+  // atordoado, atira mais devagar e erra mais. Vale para os DOIS lados: a
+  // artilharia não distingue amigo de inimigo no estouro.
+  const supR = radius + SUPPRESS_NEAR;
+  for (const side of ["blue", "red"] as Side[]) {
+    const cfg = side === "blue" ? state.blue : state.red;
+    for (const u of cfg.units) {
+      if (!u.alive) continue;
+      const reach = supR + u.radius;
+      const d = dist(p.x, p.y, u.x, u.y);
+      if (d <= reach) {
+        u.suppressed = Math.max(u.suppressed ?? 0, 0.4 + SUPPRESS_MAX * (1 - d / reach));
+      }
+    }
+  }
 
   const enemyCfg = enemy === "blue" ? state.blue : state.red;
   for (const u of enemyCfg.units) {
@@ -3355,6 +3716,30 @@ function explode(state: BattleState, p: Projectile): void {
       const falloff =
         p.splash > 0 ? Math.max(0.45, 1 - dist(p.x, p.y, s.x, s.y) / (radius + s.radius)) : 1;
       damageStructure(state, s, p.dmg * falloff, null);
+      // CONTRA-BATERIA: o impacto na instalação denuncia a posição do atirador —
+      // o estrondo e o clarão do disparo revelam a bateria por instantes. Sem isto,
+      // uma artilharia plantada no limite do alcance executava a base sem nunca
+      // ser vista (fog-of-war degenerado).
+      const shooterCfg = p.side === "blue" ? state.blue : state.red;
+      for (const su of shooterCfg.units) {
+        if (su.alive && dist(su.x, su.y, p.startX, p.startY) <= 14) {
+          su.revealed = Math.max(su.revealed, 7);
+        }
+      }
+    }
+  }
+}
+
+// SUPRESSÃO POR IMPACTO PRÓXIMO: um tiro que passa raspando (traçante errado,
+// projétil que cai perto) ainda cala quem estava na trajetória.
+function suppressNearMiss(state: BattleState, x: number, y: number): void {
+  for (const side of ["blue", "red"] as Side[]) {
+    const cfg = side === "blue" ? state.blue : state.red;
+    for (const u of cfg.units) {
+      if (!u.alive) continue;
+      if (dist(x, y, u.x, u.y) <= SUPPRESS_NEAR + u.radius) {
+        u.suppressed = Math.max(u.suppressed ?? 0, 0.5);
+      }
     }
   }
 }
@@ -3509,6 +3894,26 @@ function pushRespectingAim(
   u.y = ny;
 }
 
+// ---------------------------------------------------------------------------
+// GUARNIÇÃO — instalação sem soldado não dispara
+// ---------------------------------------------------------------------------
+//
+// Base e torre não são canhões automáticos: são POSIÇÕES de tiro que precisam de
+// guarnição. Sem tropa aliada por perto pra operar, a arma cala e a estrutura
+// vira só um alvo para o inimigo moer. É o que obriga jogador e IA a deixar
+// defesa na retaguarda em vez de mandar o exército inteiro para a frente —
+// e é o que faz "cercar a base" ser uma decisão de verdade no jogo.
+const MANNED_RADIUS = 22;
+
+function mannedBy(state: BattleState, s: Structure): boolean {
+  const cfg = s.side === "blue" ? state.blue : state.red;
+  for (const u of cfg.units) {
+    if (!u.alive || u.surrendered || u.prisonCar || u.captive) continue;
+    if (dist(u.x, u.y, s.x, s.y) <= MANNED_RADIUS + s.radius) return true;
+  }
+  return false;
+}
+
 function updateStructures(state: BattleState, dt: number): void {
   for (const s of state.structures) {
     if (!s.alive) continue;
@@ -3516,6 +3921,8 @@ function updateStructures(state: BattleState, dt: number): void {
     if (s.underConstruction) continue;
     if (s.readyIn > 0) s.readyIn = Math.max(0, s.readyIn - dt);
     if (s.dmg <= 0) continue;
+    // SEM GUARNIÇÃO, SEM TIRO: a posição está desguarnecida — a arma não fala.
+    if (!mannedBy(state, s)) continue;
     const enemy = other(s.side);
     const enemyCfg = enemy === "blue" ? state.blue : state.red;
     let best: BattleUnit | null = null;
@@ -3536,8 +3943,20 @@ function updateStructures(state: BattleState, dt: number): void {
       const mx = s.x + Math.cos(angle) * (s.radius + 1.4);
       const my = s.y + Math.sin(angle) * (s.radius + 1.4);
       addEffect(state, "muzzle", mx, my, 1.6, { side: s.side });
-      addEffect(state, "tracer", mx, my, 0, { x2: best.x, y2: best.y, side: s.side });
-      damageUnit(state, best, s.dmg, null);
+      // A torre também erra: dispersão modesta, maior em alvos distantes. O erro
+      // que passa perto suprime — ninho de metralhadora calado também mata aos poucos.
+      const sigma = (s.range / 30) * 0.9;
+      const aimX = best.x + spreadOffset(state, sigma);
+      const aimY = best.y + spreadOffset(state, sigma);
+      const hit = dist(aimX, aimY, best.x, best.y) <= best.radius + HIT_SLACK + 0.6;
+      addEffect(state, "tracer", mx, my, 0, { x2: aimX, y2: aimY, side: s.side });
+      if (hit) {
+        damageUnit(state, best, s.dmg, null);
+        best.suppressed = Math.max(best.suppressed ?? 0, 0.9);
+      } else {
+        addEffect(state, "impact", aimX, aimY, 0.9);
+        suppressNearMiss(state, aimX, aimY);
+      }
       s.readyIn = s.cooldown;
       s.recoil = 1;
     }
@@ -3595,6 +4014,15 @@ function damageUnit(
       target.radius * 1.4,
     );
     addEffect(state, "smoke", target.x, target.y, target.radius * 1.2);
+    // MANCHA DE COMBATE: a baixa deixa marca no chão — terra e veículos deixam
+    // cicatriz maior; infantaria deixa pouco. O campo acumula a história da luta.
+    if (target.domain === "terra") {
+      const scar = target.category === "infantaria" ? 0.8 : 1.6;
+      addEffect(state, "decal", target.x, target.y, target.radius * scar, {
+        ttl: 40,
+        remaining: 40,
+      });
+    }
     const killerSide = other(target.side);
     const killerCfg = killerSide === "blue" ? state.blue : state.red;
     const victimCfg = target.side === "blue" ? state.blue : state.red;
@@ -3645,6 +4073,11 @@ function damageStructure(
     target.alive = false;
     addEffect(state, "explosion", target.x, target.y, target.radius * 1.6);
     addEffect(state, "fire", target.x, target.y, target.radius);
+    // ESTRUTURA DESTRUÍDA: a instalação queimada vira cicatriz permanente no mapa.
+    addEffect(state, "decal", target.x, target.y, target.radius * 1.5, {
+      ttl: 80,
+      remaining: 80,
+    });
     const killerSide = other(target.side);
     const killerCfg = killerSide === "blue" ? state.blue : state.red;
     const victimCfg = target.side === "blue" ? state.blue : state.red;
@@ -4059,6 +4492,19 @@ function crossingBridge(
   return null;
 }
 
+// Velocidade do passo COM inércia: a unidade acelera ao partir e freia ao chegar,
+// em vez de ligar e desligar instantaneamente. O herói (chanceler) responde mais
+// rápido — é a peça que o jogador dirige diretamente.
+function stepSpeed(u: BattleUnit, desired: number, dt: number, distLeft: number): number {
+  const brake = distLeft < BRAKE_DIST ? Math.max(0.25, distLeft / BRAKE_DIST) : 1;
+  const target = desired * brake;
+  const cur = u.speedCur ?? desired;
+  const rate = target > cur ? (u.hero ? ACCEL_HERO : ACCEL_RATE) : ACCEL_DECEL;
+  u.speedCur = cur + Math.max(-rate * dt, Math.min(rate * dt, target - cur));
+  // Devolve a DISTÂNCIA do tick (velocidade × dt), não a velocidade.
+  return u.speedCur * dt;
+}
+
 function moveToward(
   state: BattleState,
   u: BattleUnit,
@@ -4109,7 +4555,7 @@ function moveToward(
     const nx = (dx / d) * 0.35 + perp.x * s;
     const ny = (dy / d) * 0.35 + perp.y * s;
     const nl = Math.hypot(nx, ny) || 1;
-    const step = u.speed * gain * slow * dt;
+    const step = stepSpeed(u, u.speed * gain * slow, dt, d);
     advance(u, (nx / nl) * step, (ny / nl) * step);
     return;
   }
@@ -4125,11 +4571,12 @@ function moveToward(
       const s =
         u.stallSign ?? (Math.sign(perp.x * (blocked.x - u.x) + perp.y * (blocked.y - u.y)) || 1);
       u.stallSign = s;
-      advance(u, perp.x * u.speed * gain * slow * dt * s, perp.y * u.speed * gain * slow * dt * s);
+      const step = stepSpeed(u, u.speed * gain * slow, dt, d);
+      advance(u, perp.x * step * s, perp.y * step * s);
       return;
     }
   }
-  const step = u.speed * gain * slow * dt;
+  const step = stepSpeed(u, u.speed * gain * slow, dt, d);
   advance(u, (dx / d) * step, (dy / d) * step);
 }
 
@@ -4286,9 +4733,12 @@ function checkVictory(state: BattleState, dt: number): void {
     // do objetivo real — a vida restante da Base Principal.
     const blueBase = baseHpFraction(state, "blue");
     const redBase = baseHpFraction(state, "red");
-    if (redBase < blueBase - 0.02)
+    // Margem de 8%: com guerras mais longas, a base acumula dano incidental de
+    // artilharia e ninhos — um arranhão de 3-4% não pode decidir uma batalha que o
+    // campo já decidiu. Só um cerco REAL (uma base castigada de verdade) vence aqui.
+    if (redBase < blueBase - 0.08)
       return finish(state, "vitoria", "Janela encerrada: a base adversária está mais castigada.");
-    if (blueBase < redBase - 0.02)
+    if (blueBase < redBase - 0.08)
       return finish(state, "derrota", "Janela encerrada: sua base ficou mais exposta.");
     if (objectiveKind === "territorial") {
       const blueHeld = allPoints.filter((p) => p.owner === "blue").reduce((a, p) => a + p.value, 0);
@@ -4298,6 +4748,15 @@ function checkVictory(state: BattleState, dt: number): void {
       if (redHeld > blueHeld)
         return finish(state, "derrota", "Janela encerrada: inferioridade territorial.");
     }
+    // ÚLTIMO CRITÉRIO — o efetivo em campo: guerra que termina com um exército
+    // dizimado e o outro inteiro não é empate, é vitória de quem resistiu. Sem
+    // isto, combates longos e defensivos congelavam em 0x0 no relógio.
+    const blueField = aliveUnits(state, "blue");
+    const redField = aliveUnits(state, "red");
+    if (blueField > redField + 1)
+      return finish(state, "vitoria", "Janela encerrada: o adversário ficou sem efetivo.");
+    if (redField > blueField + 1)
+      return finish(state, "derrota", "Janela encerrada: seu efetivo foi dizimado.");
     return finish(state, "empate", "Janela encerrada: nenhuma base foi tomada.");
   }
 }

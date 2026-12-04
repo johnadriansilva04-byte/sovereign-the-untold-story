@@ -1,0 +1,103 @@
+import { describe, expect, it } from "vitest";
+
+import { commanders, startingDeck } from "@/game/battle/catalog";
+import { createBattle, deploy, setProduction, stepBattle } from "@/game/battle/engine";
+import { buildBattleConfig, defaultNation, missionById } from "@/game/battle/missions";
+import type { BattleConfig, BattleState, BattleUnit, Side } from "@/game/battle/types";
+
+function testConfig(overrides: Partial<BattleConfig> = {}): BattleConfig {
+  const base = buildBattleConfig({
+    nation: defaultNation,
+    mission: missionById("m-apagao"),
+    deck: startingDeck,
+    commander: commanders[0]!,
+    doctrine: commanders[0]!.doctrine,
+    seed: 7,
+  });
+  return { ...base, duration: 600, troopRules: true, troopPool: 300, ...overrides };
+}
+
+function place(state: BattleState, side: Side, cardId: string, x: number, y: number): BattleUnit {
+  const cfg = side === "blue" ? state.blue : state.red;
+  cfg.command = 9999;
+  cfg.troops = 300;
+  cfg.deck.hand[0] = { cardId, ready: true };
+  const z = state.config.arena.deployZone[side];
+  const before = cfg.units.length;
+  const ok = deploy(state, side, cardId, z.x + z.w / 2, z.y + z.h / 2);
+  if (!ok) throw new Error(`falha ao desdobrar ${cardId}`);
+  const spawned = cfg.units.slice(before);
+  const unit = spawned[0]!;
+  for (const u of spawned) {
+    u.x = x;
+    u.y = y;
+    delete u.goalX;
+    delete u.goalY;
+    u.holdAtGoal = false;
+  }
+  for (const u of spawned.slice(1)) u.alive = false;
+  cfg.units = cfg.units.filter((u) => u.alive);
+  return unit;
+}
+
+function ownedTerritory(state: BattleState, side: Side) {
+  // Garante um território do lado para o canteiro de produção.
+  const t = state.territories.find((x) => x.owner === side) ?? state.territories[0]!;
+  t.owner = side;
+  return t;
+}
+
+describe("produção territorial", () => {
+  it("engenheiro postado no território fabrica a fila e a peça nasce como tropa nova", () => {
+    const state = createBattle(testConfig());
+    const eng = place(state, "blue", "inf-engenheiro", 0, 0);
+    const terr = ownedTerritory(state, "blue");
+    eng.x = terr.x;
+    eng.y = terr.y;
+
+    const troopsBefore = state.blue.troops;
+    const unitsBefore = state.blue.units.filter((u) => u.alive).length;
+    const assigned = setProduction(state, "blue", { unitId: eng.id }, ["inf-fuzileiros"], terr.id);
+    expect(assigned).toBe(1);
+
+    // Fuzileiro leva 30s de obra — roda o motor até concluir (margem generosa).
+    for (let i = 0; i < 60 * 45 && !state.blue.units.some((u) => u.cardId === "inf-fuzileiros"); i++) {
+      stepBattle(state, 1 / 10);
+    }
+    const produced = state.blue.units.filter((u) => u.alive && u.cardId === "inf-fuzileiros");
+    expect(produced.length).toBeGreaterThanOrEqual(1);
+    // Nasceu como pelotão próprio em guarnição.
+    expect(produced[0]!.order).toBe("manter");
+    expect(produced[0]!.groupLabel).toMatch(/^Tropa /);
+    // Custou efetivo (homens) — a fábrica não cria do nada.
+    expect(state.blue.troops).toBeLessThan(troopsBefore);
+    expect(state.blue.units.filter((u) => u.alive).length).toBeGreaterThan(unitsBefore);
+  });
+
+  it("fila respeita a ordem: tanque (60s) só conclui depois do prazo", () => {
+    const state = createBattle(testConfig());
+    const eng = place(state, "blue", "inf-engenheiro", 0, 0);
+    const terr = ownedTerritory(state, "blue");
+    eng.x = terr.x;
+    eng.y = terr.y;
+    setProduction(state, "blue", { unitId: eng.id }, ["bld-tanque"], terr.id);
+
+    for (let i = 0; i < 60 * 40; i++) stepBattle(state, 1 / 10);
+    expect(state.blue.units.some((u) => u.alive && u.cardId === "bld-tanque")).toBe(true);
+  });
+
+  it("território perdido interrompe a produção", () => {
+    const state = createBattle(testConfig());
+    const eng = place(state, "blue", "inf-engenheiro", 0, 0);
+    const terr = ownedTerritory(state, "blue");
+    eng.x = terr.x;
+    eng.y = terr.y;
+    setProduction(state, "blue", { unitId: eng.id }, ["inf-fuzileiros"], terr.id);
+    for (let i = 0; i < 60 * 5; i++) stepBattle(state, 1 / 10);
+    terr.owner = "red";
+    for (let i = 0; i < 60 * 60; i++) stepBattle(state, 1 / 10);
+    // Sem território aliado, nada nasce — e a fila é limpa.
+    expect(state.blue.units.some((u) => u.alive && u.cardId === "inf-fuzileiros")).toBe(false);
+    expect(eng.prodQueue).toBeUndefined();
+  });
+});

@@ -1419,6 +1419,14 @@ export function BattleArena({
               <ZoneGlyph key={z.id} zone={z} cam={cam} />
             ))}
 
+            {/* MARCAS DE GUERRA: crateras e queimados ficam NO CHÃO, embaixo de tudo
+                que se move — o campo lembra a batalha sem poluir a leitura das tropas. */}
+            {state.effects
+              .filter((e) => e.kind === "decal")
+              .map((e) => (
+                <EffectGlyph key={e.id} effect={e} />
+              ))}
+
             {/* Unidades */}
             {units.map((u) => {
               const dim = u.side === foe && !u.seen[ally] && u.revealed <= 0;
@@ -1447,10 +1455,12 @@ export function BattleArena({
               <ProjectileGlyph key={p.id} projectile={p} />
             ))}
 
-            {/* Efeitos visuais */}
-            {state.effects.map((e) => (
-              <EffectGlyph key={e.id} effect={e} />
-            ))}
+            {/* Efeitos visuais (transitórios; os decalques já foram desenhados no chão) */}
+            {state.effects
+              .filter((e) => e.kind !== "decal")
+              .map((e) => (
+                <EffectGlyph key={e.id} effect={e} />
+              ))}
 
             {/* Alcance da unidade selecionada */}
             {selected && (
@@ -2883,6 +2893,32 @@ function UnitGlyph({
       {unit.jammed > 0 && (
         <circle cx={unit.x} cy={y} r={r * 1.2} fill="none" stroke="var(--ai)" strokeWidth="0.25" />
       )}
+      {/* SUPRESSÃO: fogo próximo calou a unidade — três traços de "deitada" sobre a
+          cabeça, na cor de alerta. Some quando o estouro acaba. */}
+      {(unit.suppressed ?? 0) > 0 && (
+        <g stroke="oklch(0.85 0.12 60)" strokeWidth="0.32" strokeLinecap="round" opacity="0.9">
+          {[-0.5, 0, 0.5].map((off) => (
+            <line
+              key={off}
+              x1={unit.x - r * 0.5 + off * r * 0.5}
+              y1={y - r - 2.6}
+              x2={unit.x + r * 0.5 + off * r * 0.5}
+              y2={y - r - 2.6}
+            />
+          ))}
+        </g>
+      )}
+      {/* RETIRADA: a moral quebrou — seta de fuga apontando para a própria retaguarda,
+          tremulando enquanto a unidade corre. */}
+      {(unit.routed ?? 0) > 0 && (
+        <g opacity="0.95">
+          <path
+            d={`M ${unit.x} ${y - r - 3.4} l ${r * 0.55} ${r * 0.5} l ${-r * 1.1} 0 z`}
+            fill="var(--enemy)"
+            transform={`rotate(${((unit.heading ?? unit.aim) * 180) / Math.PI - camRot + 90} ${unit.x} ${y - r - 3})`}
+          />
+        </g>
+      )}
       {/* ESPÓLIO: a unidade porta uma carta que ainda não temos. Marcada com um alvo
           tracejado, sinaliza ao jogador que abatê-la rende a carta. */}
       {unit.bounty && !unit.surrendered && (
@@ -3861,6 +3897,41 @@ function EffectGlyph({ effect: e }: { effect: VisualEffect }) {
               />
             );
           })}
+        </g>
+      );
+    }
+    case "decal": {
+      // MARCA DE GUERRA: cratera/queimido persistente. Irregular e escura, some
+      // devagar nos últimos segundos de vida — o campo lembra a batalha.
+      const fadeIn = Math.min(1, (e.ttl - e.remaining) / 0.4 + 0.4);
+      const fadeOut = Math.min(1, e.remaining / 8);
+      const op = Math.min(fadeIn, fadeOut);
+      return (
+        <g opacity={op}>
+          {/* borda queimada/levantada */}
+          <ellipse
+            cx={e.x}
+            cy={e.y}
+            rx={e.radius * 1.15}
+            ry={e.radius * 0.8}
+            fill="oklch(0.1 0.01 60 / 0.55)"
+          />
+          {/* centro carbonizado */}
+          <ellipse
+            cx={e.x - e.radius * 0.08}
+            cy={e.y - e.radius * 0.05}
+            rx={e.radius * 0.72}
+            ry={e.radius * 0.5}
+            fill="oklch(0.05 0.005 50 / 0.7)"
+          />
+          {/* fuligem irregular */}
+          <ellipse
+            cx={e.x + e.radius * 0.3}
+            cy={e.y + e.radius * 0.28}
+            rx={e.radius * 0.4}
+            ry={e.radius * 0.26}
+            fill="oklch(0.16 0.015 55 / 0.4)"
+          />
         </g>
       );
     }

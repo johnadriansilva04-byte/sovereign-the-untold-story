@@ -13,6 +13,7 @@
 // comanda qualquer lado — é isso que permite a IA jogar contra si mesma milhares de vezes.
 
 import { cardById, doctrines, unitsPerDeploy } from "./catalog";
+import { ENEMY_DOCTRINES } from "./doctrines";
 import {
   aliveUnits,
   deploy,
@@ -97,6 +98,10 @@ interface AiMemory {
   lastRecalAt: number;
   /** Última ordem de CAPTURA emitida (evita repetir a cada turno). */
   lastCaptureAt: number;
+  /** Última vez que a IA deslocou tropas para defender a Base Principal. */
+  lastBaseDefenseAt: number;
+  /** Última leitura de HP da base — uma queda denuncia fogo mesmo sem contato visual. */
+  baseHpSeen?: number;
 }
 
 // Estado interno por batalha: cada lado tem o seu.
@@ -118,6 +123,7 @@ function memFor(state: BattleState, side: Side): AiMemory {
         lastHeroMoveAt: -999,
         lastRecalAt: -999,
         lastCaptureAt: -999,
+        lastBaseDefenseAt: -999,
       },
       red: {
         cooldown: 0,
@@ -126,6 +132,7 @@ function memFor(state: BattleState, side: Side): AiMemory {
         lastHeroMoveAt: -999,
         lastRecalAt: -999,
         lastCaptureAt: -999,
+        lastBaseDefenseAt: -999,
       },
     };
     memory.set(state, both);
@@ -168,7 +175,14 @@ function stepAi(
   const interval = intervalFor(cfg.commander.personality) * (diff?.intervalMult ?? 1);
   mem.cooldown = interval + nextRandom(state) * 0.5;
 
-  const plan = planTurn(state, side, mem.weights);
+  // DOUTRINA DE CAMPANHA: o adversário joga com os pesos da fase em que está —
+  // cada bloco da campanha tem uma cara própria (ver doctrines.ts).
+  const doctrine = state.config.enemyDoctrine
+    ? ENEMY_DOCTRINES.find((d) => d.id === state.config.enemyDoctrine)
+    : null;
+  const planWeights =
+    doctrine && side === "red" ? { ...mem.weights, ...doctrine.weights } : mem.weights;
+  const plan = planTurn(state, side, planWeights);
   if (plan.deploys.length === 0) return;
 
   let spent = 0;
@@ -202,8 +216,97 @@ function stepAi(
   // a IA destaca tropa para escoltá-lo de volta ao território controlado.
   moveChancellor(state, side, mem);
   escortRetreatingHero(state, side);
+  defendBaseTick(state, side, mem);
   recalibrateIntent(state, side, mem);
   aiCaptureTick(state, side, mem);
+}
+
+// DEFESA DA BASE PRINCIPAL — a base não é ponto de controle, então a IA nunca
+// "via" o raid que a destruía: ela empurrava o campo inteiro e a retaguarda ficava
+// aberta até os últimos inimigos atravessarem e volarem a instalação. Quando
+// forças adversárias visíveis se aproximam da base, a IA destaca as tropas mais
+// próximas para interceptar — e a frente "defend" da estratégia faz os reforços
+// novos desembarcarem no local até a ameaça passar.
+const BASE_DEFENSE_RADIUS = 32;
+const BASE_DEFENSE_REACT_EVERY = 4;
+// Raio de resposta quando a base está LEVANDO FOGO sem que o atirador esteja visível:
+// a instalação sente o impacto e a guarnição se reaperta à frente, na direção do
+// inimigo — o primeiro avistado vira alvo. Não é visão total: é reação ao dano.
+const BASE_BARRAGE_RADIUS = 70;
+
+function defendBaseTick(state: BattleState, side: Side, mem: AiMemory): void {
+  const base = state.structures.find(
+    (s) => s.alive && s.side === side && s.kind === "base-principal",
+  );
+  if (!base) return;
+  const underFire = base.hp < (mem.baseHpSeen ?? base.maxHp) - 25;
+  mem.baseHpSeen = base.hp;
+  if (state.t - mem.lastBaseDefenseAt < BASE_DEFENSE_REACT_EVERY) return;
+  const cfg = sideState(state, side);
+  const foe = other(side);
+  const foeCfg = sideState(state, foe);
+  const threats = foeCfg.units.filter(
+    (u) =>
+      u.alive &&
+      !u.surrendered &&
+      isVisibleTo(state, u, side) &&
+      dist(u.x, u.y, base.x, base.y) <= (underFire ? BASE_BARRAGE_RADIUS : BASE_DEFENSE_RADIUS),
+  );
+  if (threats.length === 0 && !underFire) return;
+  mem.lastBaseDefenseAt = state.t;
+
+  // Ponto de encontro: entre a base e o centroide da ameaça, mais perto da base —
+  // o objetivo é BLOQUEAR a aproximação, não sair ao encontro no meio do campo.
+  // Sem contato visual (barragem de artilharia em névoa), o ponto é à frente da base
+  // na direção do inimigo: a guarnição fecha o cerco e o primeiro avistado é engajado.
+  let rx: number;
+  let ry: number;
+  if (threats.length > 0) {
+    const cx = threats.reduce((a, u) => a + u.x, 0) / threats.length;
+    const cy = threats.reduce((a, u) => a + u.y, 0) / threats.length;
+    const dx = base.x - cx;
+    const dy = base.y - cy;
+    const len = Math.hypot(dx, dy) || 1;
+    rx = base.x + (dx / len) * 10;
+    ry = base.y + (dy / len) * 10;
+  } else {
+    const enemyBase = state.structures.find(
+      (s) => s.alive && s.side === foe && s.kind === "base-principal",
+    );
+    const ex = enemyBase?.x ?? HOME_POINT[foe].x;
+    const ey = enemyBase?.y ?? HOME_POINT[foe].y;
+    const dx = ex - base.x;
+    const dy = ey - base.y;
+    const len = Math.hypot(dx, dy) || 1;
+    rx = base.x + (dx / len) * 14;
+    ry = base.y + (dy / len) * 14;
+  }
+
+  const responders = cfg.units
+    .filter(
+      (u) =>
+        u.alive &&
+        !u.hero &&
+        !u.escortId &&
+        !u.surrendered &&
+        !u.routed &&
+        !u.prisonCar &&
+        !u.captive &&
+        !u.captureDetach,
+    )
+    .sort((a, b) => dist(a.x, a.y, base.x, base.y) - dist(b.x, b.y, base.x, base.y))
+    .slice(0, 6);
+  for (const u of responders) {
+    if (dist(u.x, u.y, rx, ry) < 6) continue; // já está cobrindo a base
+    u.goalX = rx;
+    u.goalY = ry;
+    u.holdAtGoal = false;
+    u.order = "defender";
+    const prey = threats
+      .filter((t) => isVisibleTo(state, t, side))
+      .sort((a, b) => dist(a.x, a.y, u.x, u.y) - dist(b.x, b.y, u.x, u.y))[0];
+    if (prey) u.targetId = prey.id;
+  }
 }
 
 // CAPTURA PELA IA: quando o adversário tem um ALVO DE CAPTURA em campo (o chanceler
@@ -250,7 +353,13 @@ function recalibrateIntent(state: BattleState, side: Side, mem: AiMemory): void 
     chooseTarget(state, side, read, cfg.commander.personality, mem.weights),
   );
   const strat = aiStrategy(state, side, read, defensive, mem.weights);
-  if (strat.intent !== "hunt" && strat.intent !== "extract" && strat.intent !== "guard") return;
+  if (
+    strat.intent !== "hunt" &&
+    strat.intent !== "extract" &&
+    strat.intent !== "guard" &&
+    strat.intent !== "defend"
+  )
+    return;
   mem.lastRecalAt = state.t;
 
   const allies = cfg.units
@@ -260,12 +369,13 @@ function recalibrateIntent(state: BattleState, side: Side, mem: AiMemory): void 
         dist(a.x, a.y, strat.point.x, strat.point.y) - dist(b.x, b.y, strat.point.x, strat.point.y),
     )
     .slice(0, 6);
+  const holdOrder = strat.intent === "defend" || strat.intent === "guard";
   for (const u of allies) {
     u.goalX = clampToWorld({ x: strat.point.x, y: strat.point.y }).x;
     u.goalY = clampToWorld({ x: strat.point.x, y: strat.point.y }).y;
-    u.holdAtGoal = false; // chegando lá, volta a caçar em vez de congelar
+    u.holdAtGoal = holdOrder; // na defesa, a tropa PARA na linha — não atravessa
     if (strat.targetUnitId) u.targetId = strat.targetUnitId;
-    u.order = "avancar";
+    u.order = holdOrder ? "defender" : "avancar";
   }
 }
 
@@ -539,7 +649,12 @@ function planTurn(state: BattleState, side: Side, weights: AiWeights): AiPlan {
 
   return {
     deploys: deployList,
-    order: defensive ? "defender" : "avancar",
+    // Intenção "defender" (ponto ameaçado, baluarte, base sob ataque) também pede
+    // postura defensiva: a tropa segura a posição em vez de sair marchando.
+    order:
+      defensive || strategy.intent === "defend" || strategy.intent === "guard"
+        ? "defender"
+        : "avancar",
     intent: strategy.intent,
   };
 }
@@ -647,6 +762,36 @@ export function aiStrategy(
     }
   }
 
+  // 2.45 BALUARTE — a doutrina de cerco do Ato IV–V: o inimigo se entrinha e deixa
+  // o jogador vir até ele. Enquanto não está perdendo no placar, a primeira fase
+  // é SEGURAR a linha de fogo avançada — artilharia e infantaria em posição,
+  // esperando o assalto. Passado o tempo de espera (ou perdendo), volta ao normal.
+  if (
+    state.config.enemyDoctrine === "baluarte" &&
+    side === "red" &&
+    state.t < 150 &&
+    !read.behind
+  ) {
+    const ownBase = state.structures.find(
+      (s) => s.alive && s.side === side && s.kind === "base-principal",
+    );
+    if (ownBase) {
+      const foeBase = state.structures.find(
+        (s) => s.alive && s.side !== side && s.kind === "base-principal",
+      );
+      const ex = foeBase?.x ?? HOME_POINT[other(side)].x;
+      const ey = foeBase?.y ?? HOME_POINT[other(side)].y;
+      const dx = ex - ownBase.x;
+      const dy = ey - ownBase.y;
+      const len = Math.hypot(dx, dy) || 1;
+      return {
+        intent: "defend",
+        point: { x: ownBase.x + (dx / len) * 20, y: ownBase.y + (dy / len) * 20 },
+        reason: "Baluarte: segurar a linha de fogo",
+      };
+    }
+  }
+
   // 2.5 ECONOMIA — sem Sov não há guerra: se a renda territorial está escassa (poucos
   // territórios e caixa baixa), EXPANDIR passa à frente da caça/guarda. É o "vou pegar
   // esses territórios pra garantir Sov" — a expansão financia o resto da partida. Mas
@@ -661,6 +806,24 @@ export function aiStrategy(
         point: { x: terr.x, y: terr.y },
         reason: "Conquistar território para garantir Sov",
         targetTerritoryId: terr.id,
+      };
+  }
+
+  // 2.6 DEFESA DA BASE — a Base Principal não é ponto de controle: sem esta frente a
+  // IA só via o raid quando a instalação já estava caindo. Inimigo visível perto da
+  // base vira a intenção do turno — os reforços desembarcam no local até passar.
+  const myBase = state.structures.find(
+    (s) => s.alive && s.side === side && s.kind === "base-principal",
+  );
+  if (myBase) {
+    const raid = read.visible.filter(
+      (u) => dist(u.x, u.y, myBase.x, myBase.y) <= BASE_DEFENSE_RADIUS,
+    );
+    if (raid.length > 0)
+      return {
+        intent: "defend",
+        point: { x: myBase.x, y: myBase.y },
+        reason: "Base principal sob ataque",
       };
   }
 
@@ -871,6 +1034,14 @@ function scoreCard(
       (m.category === "infantaria" || m.category === "defesa")
     )
       score += Math.max(fronts.extract, fronts.guard) * 0.6 * weights.objective;
+    // DOUTRINA "GUERRA DE CAÇA": o adversário monta matilha — reconhecimento e
+    // blindado entram na fila antes, porque quem acha primeiro, mata primeiro.
+    if (
+      state.config.enemyDoctrine === "caca" &&
+      side === "red" &&
+      (m.category === "reconhecimento" || m.category === "blindado")
+    )
+      score += 1.3;
     score -= (cost / 10) * 0.4 * weights.economy;
     if (cfg.command - cost < cost) score -= 0.3;
   } else {
@@ -1097,6 +1268,41 @@ function makeDecision(
   };
 }
 
+// A ponte de assalto da doutrina "Colunas de Ponte": a travessia mais próxima da
+// base própria — o corredor que o inimigo escolheu para concentrar a marcha.
+function bridgeheadFor(state: BattleState, side: Side): { x: number; y: number } | null {
+  const water = state.config.arena.water ?? [];
+  if (water.length === 0) return null;
+  const ownBase = state.structures.find(
+    (s) => s.alive && s.side === side && s.kind === "base-principal",
+  );
+  const foeBase = state.structures.find(
+    (s) => s.alive && s.side !== side && s.kind === "base-principal",
+  );
+  const ax = ownBase?.x ?? HOME_POINT[side].x;
+  const ay = ownBase?.y ?? HOME_POINT[side].y;
+  const fx = foeBase?.x ?? HOME_POINT[other(side)].x;
+  const fy = foeBase?.y ?? HOME_POINT[other(side)].y;
+  let best: { x: number; y: number } | null = null;
+  let bestScore = Infinity;
+  for (const w of water) {
+    for (const b of w.bridges) {
+      const cx = b.x + b.w / 2;
+      const cy = b.y + b.h / 2;
+      // A ponte ideal é a mais próxima da base própria, desempate pela que aponta
+      // mais direto para o inimigo (menor desvio do eixo base→base).
+      const toFoe = Math.hypot(fx - cx, fy - cy);
+      const toOwn = Math.hypot(cx - ax, cy - ay);
+      const score = toOwn + toFoe * 0.35;
+      if (score < bestScore) {
+        bestScore = score;
+        best = { x: cx, y: cy };
+      }
+    }
+  }
+  return best;
+}
+
 // Território neutro/inimigo mais ADIANTADO (mais perto da base adversária) para o
 // engenheiro erguer a base avançada. Mede a distância à base inimiga — vale para
 // qualquer geometria (na diagonal atual o avanço não é só em X).
@@ -1205,6 +1411,9 @@ function placement(
       case "hunt":
       case "guard":
       case "extract":
+      // DEFENDER: o ponto da intenção já é o local a cobrir — ponto de controle
+      // ameaçado ou a Base Principal em raid (mesmo destino, mesma regra).
+      case "defend":
         return clampToWorld({ x: strategy.point.x, y: strategy.point.y });
       // EXPANDIR: quem conquista território é o ENGENHEIRO (a carta de construção).
       // Tropas de combate seguem a ofensiva normal — desviá-las para um círculo neutro
@@ -1235,6 +1444,19 @@ function placement(
       (s) => s.alive && s.kind === "prisao" && s.captiveSide === side,
     );
     if (prisao) return { x: prisao.x, y: prisao.y, targetStructureId: prisao.id };
+  }
+
+  // DOUTRINA "COLUNAS DE PONTE": o inimigo não se espalha — massifica o avanço num
+  // corredor. Só vale quando nenhuma frente específica mandou (resgate, caça,
+  // cerco, defesa): a doutrina molda o AVANÇO GENÉRICO, não atropela a emergência.
+  if (
+    side === "red" &&
+    state.config.enemyDoctrine === "pontes" &&
+    card.kind === "militar" &&
+    !card.builder
+  ) {
+    const bridge = bridgeheadFor(state, side);
+    if (bridge) return { x: bridge.x, y: bridge.y };
   }
 
   // Ofensiva: atacar estrutura inimiga mais próxima do objetivo, se houver.
