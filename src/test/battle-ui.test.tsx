@@ -496,6 +496,8 @@ describe("interface da batalha", () => {
     // Território com dono ergue a torre; território neutro não.
     expect(svg.querySelector(`[data-testid="territory-flag-${owned.id}"]`)).toBeTruthy();
     expect(svg.querySelector(`[data-testid="territory-flag-${neutral!.id}"]`)).toBeNull();
+    // A bandeira carrega o número da força somada das tropas do território.
+    expect(svg.querySelector(`[data-testid="territory-force-${owned.id}"]`)).toBeTruthy();
   });
 
   it("território dominado desenha cerca e o minimapa fica sempre visível", () => {

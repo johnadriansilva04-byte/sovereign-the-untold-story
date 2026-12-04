@@ -21,6 +21,7 @@ import {
   SelectedUnitStrip,
 } from "./BattleHud";
 import { launchBases } from "@/game/battle/engine";
+import { sideForce, unitForce } from "@/game/battle/force";
 import { MEN_PER_UNIT, predatorOf, preyOf, signatureOf } from "@/game/battle/troops";
 import {
   buildBattleConfig,
@@ -610,6 +611,14 @@ export function BattleView({
   );
 
   const selectedUnit = state[me].units.find((u) => u.id === selectedUnitId) ?? null;
+  const selectedForce =
+    selectedUnit && selectedGroupId && selectedTroopSize > 1
+      ? state[me].units
+          .filter((u) => u.alive && u.groupId === selectedGroupId)
+          .reduce((sum, u) => sum + unitForce(u), 0)
+      : selectedUnit
+        ? unitForce(selectedUnit)
+        : 0;
 
   if (result) {
     return (
@@ -696,7 +705,7 @@ export function BattleView({
             </div>
           </div>
           <div className="pointer-events-auto flex flex-wrap items-center justify-between gap-x-3 gap-y-1 bg-gradient-to-b from-background/70 to-transparent px-2 py-1">
-            <CommandBar side={state[me]} compact />
+            <CommandBar side={state[me]} compact force={sideForce(state, me)} />
             <div className="hidden sm:block">
               <FrontLineScore state={state} localSide={me} />
             </div>
@@ -861,6 +870,7 @@ export function BattleView({
                 unit={selectedUnit}
                 groupLabel={selectedUnit.groupLabel ?? null}
                 troopSize={selectedTroopSize}
+                force={selectedForce}
                 onDeselect={() => setSelectedUnitId(null)}
               />
             ) : (

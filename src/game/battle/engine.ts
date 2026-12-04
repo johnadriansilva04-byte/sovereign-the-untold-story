@@ -4849,7 +4849,13 @@ function crossingBridge(
   uy: number,
   tx: number,
   ty: number,
-): { x: number; y: number; band: WaterBand; vertical: boolean } | null {
+): {
+  x: number;
+  y: number;
+  band: WaterBand;
+  vertical: boolean;
+  bridge: { x: number; y: number; w: number; h: number };
+} | null {
   for (const w of arena.water ?? []) {
     const vertical = Math.abs(w.to[1] - w.from[1]) >= Math.abs(w.to[0] - w.from[0]);
     let crosses = false;
@@ -4865,13 +4871,19 @@ function crossingBridge(
       crosses = (uy - cy) * (ty - cy) < 0 && ux >= lo && ux <= hi && tx >= lo && tx <= hi;
     }
     if (!crosses) continue;
-    let best: { x: number; y: number; band: WaterBand; vertical: boolean; score: number } | null =
-      null;
+    let best: {
+      x: number;
+      y: number;
+      band: WaterBand;
+      vertical: boolean;
+      bridge: { x: number; y: number; w: number; h: number };
+      score: number;
+    } | null = null;
     for (const b of w.bridges) {
       const bx = b.x + b.w / 2;
       const by = b.y + b.h / 2;
       const score = dist(ux, uy, bx, by) + dist(bx, by, tx, ty);
-      if (!best || score < best.score) best = { x: bx, y: by, band: w, vertical, score };
+      if (!best || score < best.score) best = { x: bx, y: by, band: w, vertical, bridge: b, score };
     }
     if (best) return best;
   }
@@ -4909,11 +4921,26 @@ function moveToward(
     const cross = crossingBridge(state.config.arena, u.x, u.y, tx, ty);
     if (cross) {
       const band = cross.band;
-      const onBand = cross.vertical
-        ? Math.abs(u.x - (band.from[0] + band.to[0]) / 2) <= band.width / 2 + 1
-        : Math.abs(u.y - (band.from[1] + band.to[1]) / 2) <= band.width / 2 + 1;
-      goalX = onBand ? tx : cross.x;
-      goalY = cross.y;
+      const centerX = (band.from[0] + band.to[0]) / 2;
+      const centerY = (band.from[1] + band.to[1]) / 2;
+      const half = band.width / 2;
+      // A saída fica no lado do DESTINO; usar o lado atual faria a tropa voltar
+      // depois de cruzar o meio do vão.
+      const dir = cross.vertical
+        ? Math.sign(tx - centerX) || 1
+        : Math.sign(ty - centerY) || 1;
+      const onBridge = pointInRect(u.x, u.y, cross.bridge);
+      // Entrada do lado de ORIGEM e saída do lado do DESTINO: a linha entre as duas
+      // fica sempre sobre a ponte, sem cortar a curva na margem.
+      const entry = centerX - dir * Math.max(1.2, half - 1.2);
+      const exit = centerX + dir * (half + 2);
+      if (cross.vertical) {
+        goalX = onBridge ? exit : entry;
+        goalY = cross.y;
+      } else {
+        goalX = cross.x;
+        goalY = onBridge ? centerY + dir * (half + 2) : centerY - dir * Math.max(1.2, half - 1.2);
+      }
     }
     // Já sobre o tabuleiro: continua alinhado ao centro do vão até sair da água. Sem
     // isto a tropa cortava a curva na saída e pisava na margem oposta fora da ponte.

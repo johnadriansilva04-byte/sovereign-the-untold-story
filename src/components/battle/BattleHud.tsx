@@ -1,5 +1,6 @@
 import { cn } from "@/lib/utils";
 import { NationFlag } from "./NationFlag";
+import { formatForce, unitForce } from "@/game/battle/force";
 import { MEN_PER_UNIT } from "@/game/battle/troops";
 import type { BattleUnit, Card, Order, SideState, Structure } from "@/game/battle/types";
 
@@ -55,10 +56,12 @@ export function CommandBar({
   side,
   compact = false,
   align = "left",
+  force,
 }: {
   side: SideState;
   compact?: boolean;
   align?: "left" | "right";
+  force?: number;
 }) {
   const pct = (side.command / side.commandMax) * 100;
   const low = pct <= 20;
@@ -107,6 +110,12 @@ export function CommandBar({
                 style={{ width: `${Math.min(100, troopPct)}%` }}
               />
             </div>
+          </div>
+        )}
+        {force !== undefined && (
+          <div className="mt-1 flex justify-between font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+            <span>Força</span>
+            <span className="tabular-nums text-primary">{formatForce(force)}</span>
           </div>
         )}
       </div>
@@ -442,6 +451,7 @@ export function SelectedUnitStrip({
   unit,
   groupLabel,
   troopSize = 1,
+  force,
   onDeselect,
 }: {
   unit: BattleUnit | null;
@@ -449,6 +459,8 @@ export function SelectedUnitStrip({
   groupLabel?: string | null;
   /** Quantos sobreviventes tem a tropa selecionada. */
   troopSize?: number;
+  /** Força somada da tropa selecionada (para comparar com a bandeira do território). */
+  force?: number;
   /** Solta a seleção (deselect) — o jogador volta a clicar no campo para escolher outra. */
   onDeselect?: () => void;
 }) {
@@ -482,6 +494,9 @@ export function SelectedUnitStrip({
         <span className="tabular-nums">
           {Math.round(unit.hp)}/{unit.maxHp}
         </span>
+      </span>
+      <span className="border border-primary/40 px-1 text-primary">
+        força {formatForce(force ?? unitForce(unit))}
       </span>
       <span className="hidden sm:inline">dano {Math.round(unit.dmg)}</span>
       <span className="hidden sm:inline">alc {unit.range}</span>

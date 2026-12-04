@@ -13,6 +13,7 @@ import {
   doctrineList,
   doctrines,
 } from "@/game/battle/catalog";
+import { forceFromStats, formatForce } from "@/game/battle/force";
 import { MEN_PER_UNIT, predatorOf, preyOf, signatureOf } from "@/game/battle/troops";
 import { TERRAIN_LABEL } from "@/game/battle/labels";
 import {
@@ -307,7 +308,7 @@ export function BattlePrep({
                               </p>
                               <p className="mt-1.5 font-mono text-[10px] text-muted-foreground">
                                 {military
-                                  ? `${(MEN_PER_UNIT[military.category] ?? 10) * Math.max(1, military.squad?.base ?? 1)} homens em campo`
+                                  ? `${(MEN_PER_UNIT[military.category] ?? 10) * Math.max(1, military.squad?.base ?? 1)} homens · força ${formatForce(forceFromStats(military.hp, military.dmg, military.range))}`
                                   : "Apoio tático · efeito imediato"}
                               </p>
                             </div>
@@ -645,7 +646,7 @@ export function BattlePrep({
                         <>
                           {" · "}
                           {(MEN_PER_UNIT[card.category] ?? 10) * Math.max(1, card.squad?.base ?? 1)}
-                          h
+                          h · força {formatForce(forceFromStats(card.hp, card.dmg, card.range))}
                         </>
                       )}
                     </p>

@@ -16,6 +16,7 @@ import {
   setBridgeMission,
   setProduction,
 } from "@/game/battle/engine";
+import { formatForce, territoryForce, unitForce } from "@/game/battle/force";
 import { polygonPath, voronoiRegions, type Polygon } from "@/game/battle/regions";
 
 import {
@@ -1391,13 +1392,25 @@ export function BattleArena({
 
   // REGIÕES: a geometria é fixa e só o DONO muda. Memorizar evita redesenhar dezenas de
   // polígonos a cada quadro; a chave é a assinatura de posse.
+  const territoryForces = state.territories.map((t) =>
+    t.owner === "neutro" ? 0 : territoryForce(state, t.id, t.owner),
+  );
   const territoryKey = state.territories
-    .map((t) => `${t.owner}:${Math.round(t.progress.blue)}:${Math.round(t.progress.red)}`)
+    .map(
+      (t, i) =>
+        `${t.owner}:${Math.round(t.progress.blue)}:${Math.round(t.progress.red)}:${territoryForces[i]}`,
+    )
     .join("|");
   const regionLayer = useMemo(
     () =>
       state.territories.map((t, i) => (
-        <TerritoryGlyph key={t.id} territory={t} region={regionPolys[i] ?? []} cam={cam} />
+        <TerritoryGlyph
+          key={t.id}
+          territory={t}
+          region={regionPolys[i] ?? []}
+          cam={cam}
+          force={territoryForces[i] ?? 0}
+        />
       )),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [territoryKey, regionPolys, cam],
@@ -1410,6 +1423,31 @@ export function BattleArena({
     : null;
   const selectedTroopSize = selectedGroup
     ? allyUnits.filter((u) => u.alive && u.groupId === selectedGroup).length
+    : 0;
+  const selectedForce = selectedUnit
+    ? selectedGroup && selectedTroopSize > 1 && !individualMode
+      ? allyUnits
+          .filter((u) => u.alive && u.groupId === selectedGroup)
+          .reduce((sum, u) => sum + unitForce(u), 0)
+      : unitForce(selectedUnit)
+    : 0;
+  const nearbyEnemyTerritory = selectedUnit
+    ? state.territories
+        .filter((t) => t.owner !== ally)
+        .map((t) => ({
+          territory: t,
+          distance: Math.hypot(selectedUnit.x - t.x, selectedUnit.y - t.y),
+        }))
+        .sort((a, b) => a.distance - b.distance)[0] ?? null
+    : null;
+  const nearbyDefense = nearbyEnemyTerritory
+    ? territoryForce(
+        state,
+        nearbyEnemyTerritory.territory.id,
+        nearbyEnemyTerritory.territory.owner === "neutro"
+          ? undefined
+          : nearbyEnemyTerritory.territory.owner,
+      )
     : 0;
   const mandateSel: { groupId?: string; unitId?: string } =
     individualMode || !selectedGroup || selectedTroopSize <= 1
@@ -1823,6 +1861,20 @@ export function BattleArena({
               ×
             </button>
           </div>
+          <p className="mb-1 flex items-center justify-between gap-2 font-mono text-[8px] uppercase tracking-wider text-muted-foreground">
+            <span>
+              Força <span className="text-primary">{formatForce(selectedForce)}</span>
+            </span>
+            {nearbyEnemyTerritory && nearbyEnemyTerritory.distance <= 32 && (
+              <span
+                className={cn(
+                  selectedForce >= nearbyDefense ? "text-fact" : "text-destructive",
+                )}
+              >
+                território {formatForce(nearbyDefense)}
+              </span>
+            )}
+          </p>
           <div className="grid grid-cols-2 gap-1">
             {(
               [
@@ -2845,12 +2897,14 @@ function TerritoryFlagTower({
   color,
   scale,
   id,
+  force,
 }: {
   x: number;
   y: number;
   color: string;
   scale: number;
   id: string;
+  force: number;
 }) {
   const wood = "oklch(0.42 0.055 62)";
   const woodDark = "oklch(0.28 0.04 58)";
@@ -2917,6 +2971,30 @@ function TerritoryFlagTower({
           />
           <path d="M 0 -4.75 L 1.15 -4.5 L 1.0 -3.8 L 0 -3.6 Z" fill="oklch(1 0 0 / 0.22)" />
         </g>
+        {/* NÚMERO DA BANDEIRA: a força somada das tropas estacionadas no território. */}
+        <g transform="translate(0 -6.15)" data-testid={`territory-force-${id}`}>
+          <rect
+            x={-1.85}
+            y={-0.95}
+            width={3.7}
+            height={1.9}
+            rx={0.2}
+            fill="oklch(0.1 0.01 80 / 0.92)"
+            stroke={color}
+            strokeWidth={0.14}
+          />
+          <text
+            x={0}
+            y={0.38}
+            textAnchor="middle"
+            fontSize={1.35}
+            fontFamily="var(--font-mono)"
+            fontWeight={700}
+            fill={color}
+          >
+            {formatForce(force)}
+          </text>
+        </g>
       </g>
     </g>
   );
@@ -2975,10 +3053,12 @@ function TerritoryGlyph({
   territory: t,
   region,
   cam,
+  force,
 }: {
   territory: Territory;
   region: Polygon;
   cam?: Pick<Camera, "rotateDeg" | "tiltDeg">;
+  force: number;
 }) {
   const owned = t.owner !== "neutro";
   const color = owned ? sideColor(t.owner as Side) : "oklch(0.74 0.025 85)";
@@ -3078,6 +3158,7 @@ function TerritoryGlyph({
           y={t.y + t.radius * 0.18}
           color={color}
           scale={Math.max(0.8, Math.min(1.3, t.radius / 7))}
+          force={force}
         />
       )}
       {/* anel de progresso de captura */}
