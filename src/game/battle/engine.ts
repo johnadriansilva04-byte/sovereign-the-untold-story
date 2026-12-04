@@ -3446,7 +3446,11 @@ function updateBuilder(state: BattleState, u: BattleUnit, dt: number): boolean {
     if (!site || site.built) {
       delete u.bridgeSiteId;
     } else {
-      if (dist(u.x, u.y, site.x, site.y) > 5) {
+      // O canteiro fica no MEIO do rio: a margem já está ao alcance quando o vão
+      // é largo. Medir 5 unidades fixas prendia o engenheiro na beira, tentando
+      // entrar na água para sempre.
+      const reach = Math.max(5, Math.max(site.w, site.h) / 2 + 2);
+      if (dist(u.x, u.y, site.x, site.y) > reach) {
         u.aim = Math.atan2(site.y - u.y, site.x - u.x);
         moveToward(state, u, site.x, site.y, dt, 1);
         return true;
@@ -4800,8 +4804,14 @@ function advanceGround(state: BattleState, u: BattleUnit, dx: number, dy: number
   const nx = clamp(u.x + dx, WORLD_X_MIN, WORLD_X_MAX);
   const ny = clamp(u.y + dy, WORLD_Y_MIN, WORLD_Y_MAX);
   const arena = state.config.arena;
-  if (inWater(arena, nx, ny) && !inWater(arena, u.x, u.y)) return;
-  advance(u, dx, dy);
+  if (!inWater(arena, nx, ny) || inWater(arena, u.x, u.y)) {
+    advance(u, dx, dy);
+    return;
+  }
+  // Desliza pela margem: bloquear o passo inteiro fazia a unidade "tremer" contra a
+  // água ao marchar em diagonal. Um eixo livre basta para contornar a curva do rio.
+  if (!inWater(arena, nx, u.y)) advance(u, nx - u.x, 0);
+  else if (!inWater(arena, u.x, ny)) advance(u, 0, ny - u.y);
 }
 
 function distToSegment(
@@ -4824,6 +4834,16 @@ function inWater(arena: Arena, x: number, y: number): boolean {
   for (const w of arena.water ?? []) {
     if (distToSegment(x, y, w.from, w.to) > w.width / 2) continue;
     if (!w.bridges.some((b) => pointInRect(x, y, b))) return true;
+  }
+  return false;
+}
+
+/** A linha reta até o destino corta água fora de uma ponte? Serve para a tropa
+ *  esperar na margem em vez de insistir contra o rio quando não há travessia. */
+function pathHitsWater(arena: Arena, ux: number, uy: number, tx: number, ty: number): boolean {
+  for (let i = 1; i <= 8; i++) {
+    const t = i / 8;
+    if (inWater(arena, ux + (tx - ux) * t, uy + (ty - uy) * t)) return true;
   }
   return false;
 }
@@ -4935,6 +4955,9 @@ function moveToward(
   let goalY = ty;
   if (u.domain === "terra") {
     const cross = crossingBridge(state.config.arena, u.x, u.y, tx, ty);
+    // Sem ponte pronta, a margem é o fim da linha: esperar ali evita a unidade
+    // "tremer" contra a água e mantém a coluna pronta para atravessar depois.
+    if (!cross && pathHitsWater(state.config.arena, u.x, u.y, tx, ty)) return;
     if (cross) {
       const band = cross.band;
       const centerX = (band.from[0] + band.to[0]) / 2;

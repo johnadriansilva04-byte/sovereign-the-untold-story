@@ -301,7 +301,8 @@ function defendBaseTick(state: BattleState, side: Side, mem: AiMemory): void {
         !u.routed &&
         !u.prisonCar &&
         !u.captive &&
-        !u.captureDetach,
+        !u.captureDetach &&
+        !u.bridgeSiteId,
     )
     .sort((a, b) => dist(a.x, a.y, base.x, base.y) - dist(b.x, b.y, base.x, base.y))
     .slice(0, 6);
@@ -372,7 +373,7 @@ function recalibrateIntent(state: BattleState, side: Side, mem: AiMemory): void 
   mem.lastRecalAt = state.t;
 
   const allies = cfg.units
-    .filter((u) => u.alive && !u.hero && !u.escortId)
+    .filter((u) => u.alive && !u.hero && !u.escortId && !u.bridgeSiteId)
     .sort(
       (a, b) =>
         dist(a.x, a.y, strat.point.x, strat.point.y) - dist(b.x, b.y, strat.point.x, strat.point.y),
@@ -398,7 +399,7 @@ function escortRetreatingHero(state: BattleState, side: Side): void {
   const hero = cfg.units.find((u) => u.id === heroId && u.alive);
   if (!hero) return;
   const free = cfg.units
-    .filter((u) => u.alive && !u.hero && u.escortId !== heroId)
+    .filter((u) => u.alive && !u.hero && u.escortId !== heroId && !u.bridgeSiteId)
     .sort((a, b) => dist(a.x, a.y, hero.x, hero.y) - dist(b.x, b.y, hero.x, hero.y))
     .slice(0, 4);
   for (const u of free) {
@@ -451,8 +452,11 @@ function aiEconomyTick(state: BattleState, side: Side, mem: AiMemory): void {
     // mais que a ordem atual — senão o lado inteiro fica preso na margem.
     if ((u.goalX !== undefined || u.goalY !== undefined) && !bridgePriority) continue;
     if (bridgePriority && state.bridges?.length) {
+      // Uma travessia por vez: mandar todos os engenheiros ao rio os empilhava na
+      // mesma margem e a separação os fazia vibrar. O primeiro abre o caminho.
+      if (claimedBridges.size > 0) continue;
       const site = state.bridges
-        .filter((b) => !b.built && !claimedBridges.has(b.id))
+        .filter((b) => !b.built)
         .sort((a, b) => dist(u.x, u.y, a.x, a.y) - dist(u.x, u.y, b.x, b.y))[0];
       if (site && setBridgeMission(state, side, { unitId: u.id }, site.id) > 0) {
         claimedBridges.add(site.id);
