@@ -2650,7 +2650,8 @@ function updateMorale(state: BattleState, u: BattleUnit, dt: number): void {
     0.85,
     0.3 + (1 - hpRatio) * 0.55 + (u.suppressed ? 0.15 : 0) + (isolated ? 0.2 : 0) - u.level * 0.03,
   );
-  const roll = ((hash32(`${state.config.seed}:${u.id}:r${Math.floor(state.t)}`) >>> 0) % 1000) / 1000;
+  const roll =
+    ((hash32(`${state.config.seed}:${u.id}:r${Math.floor(state.t)}`) >>> 0) % 1000) / 1000;
   if (roll >= p) {
     u.routCheck = -ROUT_COOLDOWN; // resistiu: não re-decide tão cedo
     return;
@@ -2663,12 +2664,7 @@ function updateMorale(state: BattleState, u: BattleUnit, dt: number): void {
   delete u.goalY;
   delete u.attackStructureId;
   delete u.attackTerritoryId;
-  pushLog(
-    state,
-    u.side,
-    "evento",
-    `${u.name} está em retirada — a moral da tropa quebrou.`,
-  );
+  pushLog(state, u.side, "evento", `${u.name} está em retirada — a moral da tropa quebrou.`);
 }
 
 // Destino da fuga: a base aliada mais próxima (principal ou avançada); sem base,
@@ -2768,8 +2764,7 @@ function updateUnit(state: BattleState, u: BattleUnit, dt: number): void {
       // mas cada vez mais devagar e imprecisa.
       const suppressed = (u.suppressed ?? 0) > 0 ? SUPPRESS_CD_MULT : 1;
       // FOGO DE SUPRESSÃO (fuzileiros): engajado e no lugar, a cadência sobe 40%.
-      u.readyIn =
-        u.cooldown * (signatureOf(state, u) === "supressao" ? 0.6 : 1) * suppressed;
+      u.readyIn = u.cooldown * (signatureOf(state, u) === "supressao" ? 0.6 : 1) * suppressed;
     }
     // ZONA DE ALCANCE COM FOLGA: a unidade avança até ficar a ENGAGE_STANDOFF do
     // alcance e PARA ali para atirar — não encosta no alvo. O alcance é medido até a
@@ -3078,10 +3073,17 @@ function updateProduction(state: BattleState, u: BattleUnit, dt: number): boolea
   // guarnição — protege a base até o plano de guerra dar a próxima missão.
   const groupId = `g${state.nextId}`;
   const groupLabel = nextPlatoonLabel(state, u.side);
-  const nu = spawnUnit(state, u.side, card.id, clamp(u.x + 3, WORLD_X_MIN, WORLD_X_MAX), clamp(u.y + 4, WORLD_Y_MIN, WORLD_Y_MAX), {
-    groupId,
-    groupLabel,
-  });
+  const nu = spawnUnit(
+    state,
+    u.side,
+    card.id,
+    clamp(u.x + 3, WORLD_X_MIN, WORLD_X_MAX),
+    clamp(u.y + 4, WORLD_Y_MIN, WORLD_Y_MAX),
+    {
+      groupId,
+      groupLabel,
+    },
+  );
   nu.goalX = nu.x;
   nu.goalY = nu.y;
   nu.holdAtGoal = true;
@@ -3133,9 +3135,7 @@ export function setBridgeMission(
 ): number {
   const site = state.bridges?.find((b) => b.id === bridgeSiteId && !b.built);
   if (!site) return 0;
-  const targets = unitsForSelection(state, side, sel).filter(
-    (u) => u.alive && u.builder,
-  );
+  const targets = unitsForSelection(state, side, sel).filter((u) => u.alive && u.builder);
   if (targets.length === 0) return 0;
   const u = targets[0]!;
   u.bridgeSiteId = site.id;
@@ -3172,10 +3172,20 @@ function updateBuilder(state: BattleState, u: BattleUnit, dt: number): boolean {
         site.built = true;
         const band = state.config.arena.water?.[site.bandIndex];
         if (band) {
-          band.bridges.push({ x: site.x - site.w / 2, y: site.y - site.h / 2, w: site.w, h: site.h });
+          band.bridges.push({
+            x: site.x - site.w / 2,
+            y: site.y - site.h / 2,
+            w: site.w,
+            h: site.h,
+          });
         }
         const countryName = u.side === "blue" ? state.blue.countryName : state.red.countryName;
-        pushLog(state, u.side, "construcao", `${countryName} inaugura a ponte — a travessia está aberta.`);
+        pushLog(
+          state,
+          u.side,
+          "construcao",
+          `${countryName} inaugura a ponte — a travessia está aberta.`,
+        );
       }
       return true;
     }
@@ -3198,7 +3208,13 @@ function updateBuilder(state: BattleState, u: BattleUnit, dt: number): boolean {
         .filter((t) => t.owner === u.side)
         .sort((a, b) => dist(u.x, u.y, a.x, a.y) - dist(u.x, u.y, b.x, b.y))[0];
       if (site) {
-        setProduction(state, u.side, { unitId: u.id }, [...plan, ...plan, ...plan, ...plan], site.id);
+        setProduction(
+          state,
+          u.side,
+          { unitId: u.id },
+          [...plan, ...plan, ...plan, ...plan],
+          site.id,
+        );
         return true;
       }
     }
@@ -4250,6 +4266,9 @@ function setPointOwner(state: BattleState, p: ControlPoint, side: Side): void {
 function setTerritoryOwner(state: BattleState, t: Territory, side: Side): void {
   t.owner = side;
   t.progress = { blue: side === "blue" ? 100 : 0, red: side === "red" ? 100 : 0 };
+  // A torre/bandeira hasteia no ato da conquista: o anel de obra marca o momento e o
+  // desenho ergue a torre com a cor de quem tomou o território.
+  addEffect(state, "build", t.x, t.y, t.radius * 0.9, { side });
   const cfg = side === "blue" ? state.blue : state.red;
   pushLog(state, side, "captura", `${cfg.countryName} conquista território ${t.name}.`);
   // Base NEUTRA tomada: vira uma base avançada OPERACIONAL de verdade (estrutura com

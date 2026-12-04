@@ -434,6 +434,41 @@ describe("interface da batalha", () => {
     }
   });
 
+  it("território dominado hasteia a torre de bandeira do dono", () => {
+    const config = buildBattleConfig({
+      nation: defaultNation,
+      mission: missionById("m-apagao"),
+      deck: startingDeck,
+      commander: commanders[0]!,
+      doctrine: commanders[0]!.doctrine,
+      seed: 17,
+    });
+    const state = createBattle(config);
+    const owned = state.territories[0]!;
+    owned.owner = "blue";
+    const neutral = state.territories.find((t) => t.owner === "neutro");
+    expect(neutral).toBeDefined();
+    const { container } = render(
+      <BattleArena
+        state={state}
+        selectedUnitId={null}
+        onSelectUnit={vi.fn()}
+        onMoveSelected={vi.fn()}
+        onMoveGroup={vi.fn()}
+        operationActive={false}
+        baseLabels={{}}
+        originId={null}
+        destination={null}
+        onPickOrigin={vi.fn()}
+        onPickDestination={vi.fn()}
+      />,
+    );
+    const svg = container.querySelector("svg")!;
+    // Território com dono ergue a torre; território neutro não.
+    expect(svg.querySelector(`[data-testid="territory-flag-${owned.id}"]`)).toBeTruthy();
+    expect(svg.querySelector(`[data-testid="territory-flag-${neutral!.id}"]`)).toBeNull();
+  });
+
   it("desenha o teatro com câmera em perspectiva alinhada, sem mudar a lógica", () => {
     const config = buildBattleConfig({
       nation: defaultNation,

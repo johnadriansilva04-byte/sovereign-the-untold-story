@@ -2372,6 +2372,93 @@ function ObstacleGlyph({ o }: { o: Obstacle }) {
   );
 }
 
+// TORRE DE BANDEIRA: erguida quando o território é dominado. A torre é do dono (cor do
+// lado) e sobe com uma animação curta de hastear; se o território trocar de mãos, a
+// bandeira é substituída pela do novo dono. Fica no marcador para o jogador ler de longe
+// quem controla a área.
+function TerritoryFlagTower({
+  x,
+  y,
+  color,
+  scale,
+  id,
+}: {
+  x: number;
+  y: number;
+  color: string;
+  scale: number;
+  id: string;
+}) {
+  const wood = "oklch(0.42 0.055 62)";
+  const woodDark = "oklch(0.28 0.04 58)";
+  return (
+    <g transform={`translate(${x} ${y}) scale(${scale})`} data-testid={`territory-flag-${id}`}>
+      {/* Sombra no chão */}
+      <ellipse cx={0.35} cy={0.55} rx={1.7} ry={0.7} fill="oklch(0 0 0 / 0.34)" />
+      {/* Hasteamento: a torre cresce do chão quando o território muda de dono. */}
+      <g>
+        <animateTransform
+          attributeName="transform"
+          type="scale"
+          values="0.15;1.08;1"
+          keyTimes="0;0.7;1"
+          dur="0.55s"
+          fill="freeze"
+        />
+        {/* Pernas em A */}
+        <line x1={-1.15} y1={-0.2} x2={-0.62} y2={0.2} stroke={woodDark} strokeWidth={0.22} />
+        <line x1={1.15} y1={-0.2} x2={0.62} y2={0.2} stroke={woodDark} strokeWidth={0.22} />
+        <line x1={-1.15} y1={-0.2} x2={-0.62} y2={0.2} stroke={wood} strokeWidth={0.1} />
+        <line x1={1.15} y1={-0.2} x2={0.62} y2={0.2} stroke={wood} strokeWidth={0.1} />
+        {/* Travessas */}
+        <line x1={-0.92} y1={-0.05} x2={0.92} y2={-0.05} stroke={woodDark} strokeWidth={0.12} />
+        <line x1={-0.78} y1={0.12} x2={0.78} y2={0.12} stroke={woodDark} strokeWidth={0.12} />
+        {/* Plataforma */}
+        <polygon points="-1.45,-1.25 1.45,-1.25 1.05,-0.55 -1.05,-0.55" fill={wood} />
+        <polygon
+          points="-1.45,-1.25 1.45,-1.25 1.05,-0.55 -1.05,-0.55"
+          fill="none"
+          stroke={woodDark}
+          strokeWidth={0.1}
+        />
+        {/* Guarda-corpo */}
+        {[-1.15, -0.4, 0.4, 1.15].map((px) => (
+          <line
+            key={px}
+            x1={px}
+            y1={-1.25}
+            x2={px}
+            y2={-1.85}
+            stroke={woodDark}
+            strokeWidth={0.1}
+          />
+        ))}
+        <line x1={-1.25} y1={-1.85} x2={1.25} y2={-1.85} stroke={wood} strokeWidth={0.13} />
+        {/* Mastro */}
+        <line x1={0} y1={-1.7} x2={0} y2={-4.9} stroke="oklch(0.78 0.015 90)" strokeWidth={0.14} />
+        <circle cx={0} cy={-4.98} r={0.16} fill="oklch(0.82 0.02 90)" />
+        {/* Bandeira do dono, tremulando */}
+        <g>
+          <animateTransform
+            attributeName="transform"
+            type="rotate"
+            values="-2.5 0 -4.75;2.5 0 -4.75;-2.5 0 -4.75"
+            dur="1.9s"
+            repeatCount="indefinite"
+          />
+          <path
+            d="M 0 -4.75 L 2.35 -4.3 L 2.05 -3.75 L 2.35 -3.2 L 0 -2.85 Z"
+            fill={color}
+            stroke="oklch(0 0 0 / 0.45)"
+            strokeWidth={0.1}
+          />
+          <path d="M 0 -4.75 L 1.15 -4.5 L 1.0 -3.8 L 0 -3.6 Z" fill="oklch(1 0 0 / 0.22)" />
+        </g>
+      </g>
+    </g>
+  );
+}
+
 function TerritoryGlyph({
   territory: t,
   region,
@@ -2464,6 +2551,18 @@ function TerritoryGlyph({
         data-world-x={t.x}
         data-world-y={t.y}
       />
+      {/* TORRE + BANDEIRA do dono: dominar o território ergue a torre. O `key` pelo
+          lado remonta o glifo quando o território troca de mãos, repetindo o hasteamento. */}
+      {owned && (
+        <TerritoryFlagTower
+          key={`flag-${t.owner}`}
+          id={t.id}
+          x={t.x + t.radius * 0.4}
+          y={t.y + t.radius * 0.18}
+          color={color}
+          scale={Math.max(0.8, Math.min(1.3, t.radius / 7))}
+        />
+      )}
       {/* anel de progresso de captura */}
       {!owned && progress > 0 && (
         <circle
