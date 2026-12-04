@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { commanders, startingDeck } from "@/game/battle/catalog";
-import { createBattle, deploy, setProduction, stepBattle } from "@/game/battle/engine";
+import { arenaById, commanders, startingDeck } from "@/game/battle/catalog";
+import { createBattle, deploy, setBridgeMission, setProduction, stepBattle } from "@/game/battle/engine";
 import { buildBattleConfig, defaultNation, missionById } from "@/game/battle/missions";
 import type { BattleConfig, BattleState, BattleUnit, Side } from "@/game/battle/types";
 
@@ -99,5 +99,27 @@ describe("produção territorial", () => {
     // Sem território aliado, nada nasce — e a fila é limpa.
     expect(state.blue.units.some((u) => u.alive && u.cardId === "inf-fuzileiros")).toBe(false);
     expect(eng.prodQueue).toBeUndefined();
+  });
+});
+
+describe("ponte construível", () => {
+  it("rio nasce intransitável; engenheiro ergue o tabuleiro e a travessia abre", () => {
+    const cfg = testConfig();
+    cfg.arena = arenaById("arena-rio");
+    const state = createBattle(cfg);
+
+    // Toda ponte do teatro começa como canteiro — a água bloqueia tudo.
+    expect(state.bridges?.length).toBeGreaterThanOrEqual(4);
+    expect(state.config.arena.water?.every((w) => w.bridges.length === 0)).toBe(true);
+
+    const site = state.bridges![0]!;
+    const eng = place(state, "blue", "inf-engenheiro", site.x, site.y);
+    expect(setBridgeMission(state, "blue", { unitId: eng.id }, site.id)).toBe(1);
+
+    for (let i = 0; i < 60 * 50 && !site.built; i++) stepBattle(state, 1 / 10);
+    expect(site.built).toBe(true);
+    // O tabuleiro voltou para a lista de pontes do rio — cruzamento liberado.
+    const band = state.config.arena.water![site.bandIndex]!;
+    expect(band.bridges.length).toBe(1);
   });
 });

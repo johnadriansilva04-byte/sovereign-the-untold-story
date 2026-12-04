@@ -279,6 +279,24 @@ export interface WaterBand {
   bridges: Rect[];
 }
 
+/** PONTE CONSTRUÍVEL: travessia de rio que começa INTRANSITÁVEL e só vira passagem
+ *  quando um engenheiro conclui a obra. Enquanto `built` é false, o tabuleiro NÃO
+ *  consta em `arena.water[].bridges` — a água bloqueia tudo; concluída, o retângulo
+ *  volta para a lista e o cruzamento passa a existir para aquele lado. */
+export interface BridgeSite {
+  id: string;
+  bandIndex: number;
+  bridgeIndex: number;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  buildTime: number; // segundos de obra
+  progress: number; // 0-100
+  built: boolean;
+  builderId?: string; // engenheiro designado
+}
+
 export interface Arena {
   id: string;
   name: string;
@@ -403,6 +421,8 @@ export interface BattleUnit {
   prodTerritoryId?: string;
   prodCardId?: string; // carta em produção agora
   prodProgress?: number; // segundos de obra decorridos
+  /** PONTE: canteiro de travessia que este engenheiro está construindo. */
+  bridgeSiteId?: string;
   /** Tabela de produção copiada da carta do engenheiro (o que ele sabe fabricar). */
   producer?: ProducerEntry[];
   /** Canteiro RESERVADO pelo engenheiro enquanto ele MARCHA até lá (antes de iniciar a
@@ -795,6 +815,8 @@ export interface BattleState {
   zones: EffectZone[];
   structures: Structure[];
   territories: Territory[];
+  /** Pontes construíveis do teatro (uma por tabuleiro de `water[].bridges`). */
+  bridges?: BridgeSite[];
   projectiles: Projectile[];
   effects: VisualEffect[];
   log: BattleLogEntry[];

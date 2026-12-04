@@ -38,6 +38,7 @@ import type {
   BattleResult,
   BattleState,
   BattleUnit,
+  BridgeSite,
   Card,
   ControlPoint,
   EffectZone,
@@ -238,6 +239,27 @@ export function createBattle(config: BattleConfig): BattleState {
   // controle capturado ou uma barricada de uma batalha vazariam para as seguintes
   // (o mesmo objeto de arena é reutilizado em todas as partidas do mesmo terreno).
   const arena = cloneArena(config.arena);
+  // PONTES CONSTRUÍVEIS: cada tabuleiro do template vira um canteiro que começa
+  // INTRANSITÁVEL. O retângulo só volta para `water[].bridges` quando a obra
+  // termina — até lá a água bloqueia qualquer cruzamento terrestre.
+  const bridgeSites: BridgeSite[] = [];
+  arena.water?.forEach((w, bandIndex) => {
+    w.bridges.forEach((b, bridgeIndex) => {
+      bridgeSites.push({
+        id: `br${bandIndex}-${bridgeIndex}`,
+        bandIndex,
+        bridgeIndex,
+        x: b.x + b.w / 2,
+        y: b.y + b.h / 2,
+        w: b.w,
+        h: b.h,
+        buildTime: 45,
+        progress: 0,
+        built: false,
+      });
+    });
+    w.bridges = [];
+  });
   const battleConfig: BattleConfig = { ...config, arena };
   const structures = arena.structures.map(makeStructure);
   if (arena.baseHp) {
@@ -257,6 +279,7 @@ export function createBattle(config: BattleConfig): BattleState {
     zones: [],
     structures,
     territories: arena.territories.map((t) => ({ ...t, progress: { ...t.progress } })),
+    ...(bridgeSites.length > 0 ? { bridges: bridgeSites } : {}),
     projectiles: [],
     effects: [],
     log: [],
@@ -3100,11 +3123,64 @@ export function setProduction(
   return assigned;
 }
 
+// Designa um engenheiro para construir uma ponte. Devolve 1 se alguém aceitou a
+// missão (0 = sem construtor elegível ou ponte inexistente/já pronta).
+export function setBridgeMission(
+  state: BattleState,
+  side: Side,
+  sel: { groupId?: string; unitId?: string },
+  bridgeSiteId: string,
+): number {
+  const site = state.bridges?.find((b) => b.id === bridgeSiteId && !b.built);
+  if (!site) return 0;
+  const targets = unitsForSelection(state, side, sel).filter(
+    (u) => u.alive && u.builder,
+  );
+  if (targets.length === 0) return 0;
+  const u = targets[0]!;
+  u.bridgeSiteId = site.id;
+  delete u.prodCardId;
+  delete u.prodProgress;
+  u.prodQueue = [];
+  delete u.prodTerritoryId;
+  delete u.buildTerritoryId;
+  delete u.buildReservedId;
+  return 1;
+}
+
 // Engenheiro: repara estruturas aliadas danificadas e, quando não há reparo a
 // fazer, procura um território conquistado sem base e ergue a instalação. Nunca
 // fica parado: construir → reparar → expandir → repetir enquanto estiver vivo.
 // Retorna true quando consumiu o passo da unidade (trabalho ou deslocamento).
 function updateBuilder(state: BattleState, u: BattleUnit, dt: number): boolean {
+  // -1. PONTE: engenheiro designado marcha até o tabuleiro e ergue a travessia.
+  // Concluída, o retângulo volta a `water[].bridges` e a água passa a deixar cruzar.
+  if (u.bridgeSiteId) {
+    const site = state.bridges?.find((b) => b.id === u.bridgeSiteId);
+    if (!site || site.built) {
+      delete u.bridgeSiteId;
+    } else {
+      if (dist(u.x, u.y, site.x, site.y) > 5) {
+        u.aim = Math.atan2(site.y - u.y, site.x - u.x);
+        moveToward(state, u, site.x, site.y, dt, 1);
+        return true;
+      }
+      site.progress = Math.min(100, site.progress + (100 / site.buildTime) * dt);
+      site.builderId = u.id;
+      addEffect(state, "build", site.x, site.y, Math.max(site.w, site.h) * 0.6, { side: u.side });
+      if (site.progress >= 100) {
+        site.built = true;
+        const band = state.config.arena.water?.[site.bandIndex];
+        if (band) {
+          band.bridges.push({ x: site.x - site.w / 2, y: site.y - site.h / 2, w: site.w, h: site.h });
+        }
+        const countryName = u.side === "blue" ? state.blue.countryName : state.red.countryName;
+        pushLog(state, u.side, "construcao", `${countryName} inaugura a ponte — a travessia está aberta.`);
+      }
+      return true;
+    }
+  }
+
   // 0. PRODUÇÃO: engenheiro com fila designada fabrica tropas no território. Enquanto
   // produz, ele está vulnerável e não repara/constrói — é a aposta do canteiro.
   if ((u.prodQueue?.length ?? 0) > 0 || u.prodCardId) {
