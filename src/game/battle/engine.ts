@@ -3423,6 +3423,8 @@ export function setBridgeMission(
   if (targets.length === 0) return 0;
   const u = targets[0]!;
   u.bridgeSiteId = site.id;
+  delete u.goalX;
+  delete u.goalY;
   delete u.prodCardId;
   delete u.prodProgress;
   u.prodQueue = [];
@@ -4788,6 +4790,20 @@ function pointInRect(
   return x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
 }
 
+/** Passo de marcha que nunca ENTRA na água fora de uma ponte. Quem já está dentro
+ *  (por exemplo, sobre o tabuleiro) continua livre para sair. */
+function advanceGround(state: BattleState, u: BattleUnit, dx: number, dy: number): void {
+  if (u.domain !== "terra") {
+    advance(u, dx, dy);
+    return;
+  }
+  const nx = clamp(u.x + dx, WORLD_X_MIN, WORLD_X_MAX);
+  const ny = clamp(u.y + dy, WORLD_Y_MIN, WORLD_Y_MAX);
+  const arena = state.config.arena;
+  if (inWater(arena, nx, ny) && !inWater(arena, u.x, u.y)) return;
+  advance(u, dx, dy);
+}
+
 function distToSegment(
   px: number,
   py: number,
@@ -4969,7 +4985,7 @@ function moveToward(
     const ny = (dy / d) * 0.35 + perp.y * s;
     const nl = Math.hypot(nx, ny) || 1;
     const step = stepSpeed(u, u.speed * gain * slow, dt, d);
-    advance(u, (nx / nl) * step, (ny / nl) * step);
+    advanceGround(state, u, (nx / nl) * step, (ny / nl) * step);
     return;
   }
   if (u.domain === "terra") {
@@ -4985,12 +5001,12 @@ function moveToward(
         u.stallSign ?? (Math.sign(perp.x * (blocked.x - u.x) + perp.y * (blocked.y - u.y)) || 1);
       u.stallSign = s;
       const step = stepSpeed(u, u.speed * gain * slow, dt, d);
-      advance(u, perp.x * step * s, perp.y * step * s);
+      advanceGround(state, u, perp.x * step * s, perp.y * step * s);
       return;
     }
   }
   const step = stepSpeed(u, u.speed * gain * slow, dt, d);
-  advance(u, (dx / d) * step, (dy / d) * step);
+  advanceGround(state, u, (dx / d) * step, (dy / d) * step);
 }
 
 function combinedArmsMultiplier(state: BattleState, u: BattleUnit): number {

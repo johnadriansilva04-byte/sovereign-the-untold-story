@@ -301,6 +301,19 @@ describe("economia de guerra da IA", () => {
     expect(eng.bridgeSiteId).toBeTruthy();
     expect(state.bridges?.some((b) => b.id === eng.bridgeSiteId)).toBe(true);
   });
+
+  it("IA azul constrói ponte sem doutrina quando não há nenhuma travessia", () => {
+    const cfg = testConfig();
+    cfg.arena = arenaById("arena-rio");
+    const state = createBattle(cfg);
+    const base = state.structures.find((s) => s.side === "blue" && s.kind === "base-principal")!;
+    const eng = place(state, "blue", "inf-engenheiro", base.x, base.y);
+
+    state.t = 20;
+    aiTickSide(state, "blue", 0.1);
+    expect(eng.bridgeSiteId).toBeTruthy();
+    expect(state.bridges?.some((b) => b.id === eng.bridgeSiteId)).toBe(true);
+  });
 });
 
 describe("defesas de terreno", () => {

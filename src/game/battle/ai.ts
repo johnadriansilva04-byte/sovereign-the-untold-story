@@ -433,6 +433,13 @@ function aiEconomyTick(state: BattleState, side: Side, mem: AiMemory): void {
   if (engineers.length === 0) return;
   const owned = state.territories.filter((t) => t.owner === side);
   const bridgeDoctrine = state.config.enemyDoctrine === "pontes" && side === "red";
+  // Sem NENHUMA ponte pronta, o lado fica preso na própria margem. A IA precisa
+  // resolver isso com engenheiro mesmo sem a doutrina de pontes — vale para os dois
+  // lados, porque a campanha também roda a IA no lado azul.
+  const needsBridge =
+    (state.config.arena.water?.length ?? 0) > 0 &&
+    !state.config.arena.water!.some((w) => w.bridges.length > 0);
+  const bridgePriority = bridgeDoctrine || needsBridge;
   const claimedBridges = new Set(
     cfg.units.map((u) => u.bridgeSiteId).filter((id): id is string => Boolean(id)),
   );
@@ -440,10 +447,10 @@ function aiEconomyTick(state: BattleState, side: Side, mem: AiMemory): void {
     if (u.prodQueue?.length || u.prodCardId || u.bridgeSiteId) continue;
     if (u.buildTerritoryId || u.buildReservedId) continue;
     // Engenheiro com destino explícito está em marcha (ordem do jogador/IA): a
-    // economia espera ele chegar. Assumir o canteiro no meio do caminho trocava o
-    // rumo a cada 8 s e fazia o construtor oscilar.
-    if (u.goalX !== undefined || u.goalY !== undefined) continue;
-    if (bridgeDoctrine && state.bridges?.length) {
+    // economia espera ele chegar. Exceção: sem nenhuma ponte pronta, a travessia vale
+    // mais que a ordem atual — senão o lado inteiro fica preso na margem.
+    if ((u.goalX !== undefined || u.goalY !== undefined) && !bridgePriority) continue;
+    if (bridgePriority && state.bridges?.length) {
       const site = state.bridges
         .filter((b) => !b.built && !claimedBridges.has(b.id))
         .sort((a, b) => dist(u.x, u.y, a.x, a.y) - dist(u.x, u.y, b.x, b.y))[0];

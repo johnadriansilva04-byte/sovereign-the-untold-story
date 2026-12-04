@@ -21,6 +21,13 @@ function testConfig(overrides: Partial<BattleConfig> = {}): BattleConfig {
   return { ...base, duration: 300, ...overrides };
 }
 
+/** As pontes começam como canteiros; para testar a travessia, entrega uma pronta. */
+function addBridge(state: BattleState, bandId: string, y: number) {
+  const band = state.config.arena.water!.find((w) => w.id === bandId)!;
+  const centerX = (band.from[0] + band.to[0]) / 2;
+  band.bridges.push({ x: centerX - band.width / 2, y, w: band.width, h: 3 });
+}
+
 function place(state: BattleState, side: Side, cardId: string, x: number, y: number) {
   const cfg = side === "blue" ? state.blue : state.red;
   cfg.command = 999;
@@ -89,6 +96,7 @@ describe("motor de batalha — espaçamento e distância de engajamento", () => 
 
   it("tropa terrestre só atravessa o rio pela ponte (não corta a água)", () => {
     const state = createBattle(testConfig({ duration: 300, arena: arenaById("arena-rio") }));
+    addBridge(state, "rio-parana", 68.5);
     const unit = place(state, "blue", "inf-fuzileiros", 60, 70);
     unit.hp = 1e9;
     unit.maxHp = 1e9;
@@ -137,6 +145,7 @@ describe("motor de batalha — espaçamento e distância de engajamento", () => 
   it("só entra na ilha da base principal pela ponte da ilha", () => {
     const state = createBattle(testConfig({ duration: 300, arena: arenaById("arena-rio") }));
     // Unidade vermelha no continente, a leste do fosso azul (x=20 no desenho).
+    addBridge(state, "foz-azul", 35.5);
     const unit = place(state, "red", "inf-fuzileiros", 63, 37);
     unit.hp = 1e9;
     unit.maxHp = 1e9;
@@ -144,6 +153,8 @@ describe("motor de batalha — espaçamento e distância de engajamento", () => 
     unit.goalX = 25;
     unit.goalY = 37;
     unit.holdAtGoal = true;
+    // Sem engajamento: o teste mede a travessia, não o duelo com a guarnição da margem.
+    unit.jammed = 999;
     for (const u of state.blue.units) u.dmg = 0;
     for (const st of state.structures) if (st.side === "blue") st.dmg = 0;
 
