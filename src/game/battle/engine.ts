@@ -2049,6 +2049,40 @@ function applySupport(
       });
       return true;
     }
+    case "minas": {
+      addZone(state, {
+        kind: "minas",
+        side,
+        x,
+        y,
+        radius: card.radius ?? 6,
+        remaining: card.duration ?? 45,
+        magnitude: card.magnitude ?? 55,
+      });
+      addEffect(state, "build", x, y, card.radius ?? 6, { side });
+      pushLog(state, side, "apoio", "Mineiro espalha campo minado no gargalo.");
+      return true;
+    }
+    case "ninho": {
+      const spec: StructureSpec = {
+        id: `nest-${state.nextId++}`,
+        kind: "ninho",
+        side,
+        name: "Ninho de Metralhadora",
+        x: clamp(x, WORLD_X_MIN, WORLD_X_MAX),
+        y: clamp(y, WORLD_Y_MIN, WORLD_Y_MAX),
+        radius: card.radius ?? 2.6,
+        hp: 420,
+        dmg: card.magnitude ?? 14,
+        range: 26,
+        cooldown: 0.22,
+        targets: "ambos",
+      };
+      state.structures.push(makeStructure(spec));
+      addEffect(state, "build", x, y, card.radius ?? 2.6, { side });
+      pushLog(state, side, "construcao", "Ninho de metralhadora fincado no corredor.");
+      return true;
+    }
     case "interferencia": {
       addZone(state, {
         kind: "reconhecimento",
@@ -2491,6 +2525,20 @@ function updateZones(state: BattleState, dt: number): void {
   const expiredBarricades = state.zones.filter(
     (z) => z.kind === "barricada" && z.remaining - dt <= 0,
   );
+  // MINAS: o campo é do lado que o plantou; só o INIMIGO que cruza sofre. O dano é
+  // contínuo enquanto a peça permanece na área — a coluna perde o ímpeto e a coesão.
+  for (const z of state.zones) {
+    if (z.kind !== "minas" || z.remaining <= 0) continue;
+    const foe = other(z.side);
+    const foeCfg = foe === "blue" ? state.blue : state.red;
+    const dps = z.magnitude > 0 ? z.magnitude : 55;
+    for (const u of foeCfg.units) {
+      if (!u.alive || u.domain === "aereo") continue;
+      if (dist(u.x, u.y, z.x, z.y) > z.radius) continue;
+      damageUnit(state, u, dps * dt, null);
+      u.suppressed = Math.max(u.suppressed ?? 0, 0.5);
+    }
+  }
   // Gás: dano contínuo a qualquer unidade terrestre dentro da nuvem (sem exceção de
   // lado). O dano vem do motor, não da animação — quem cruza a nuvem morre de verdade.
   for (const z of state.zones) {

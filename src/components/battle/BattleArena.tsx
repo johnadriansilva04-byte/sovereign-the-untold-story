@@ -1983,6 +1983,59 @@ function ZoneGlyph({
   zone: EffectZone;
   cam?: Pick<Camera, "rotateDeg" | "tiltDeg">;
 }) {
+  if (z.kind === "minas") {
+    const color = sideColor(z.side);
+    const mines = [0, 1, 2, 3, 4, 5, 6];
+    return (
+      <g data-testid="zone-minas">
+        <circle
+          cx={z.x}
+          cy={z.y}
+          r={z.radius}
+          fill="oklch(0.22 0.02 70 / 0.55)"
+          stroke={color}
+          strokeWidth="0.3"
+          strokeDasharray="1.2 1"
+        />
+        {mines.map((i) => {
+          const a = (i / mines.length) * Math.PI * 2;
+          const r = z.radius * (i % 2 === 0 ? 0.55 : 0.32);
+          return (
+            <g key={i}>
+              <circle
+                cx={z.x + Math.cos(a) * r}
+                cy={z.y + Math.sin(a) * r}
+                r="0.55"
+                fill="oklch(0.18 0.02 60)"
+                stroke={color}
+                strokeWidth="0.12"
+              />
+              <line
+                x1={z.x + Math.cos(a) * r - 0.35}
+                y1={z.y + Math.sin(a) * r}
+                x2={z.x + Math.cos(a) * r + 0.35}
+                y2={z.y + Math.sin(a) * r}
+                stroke={color}
+                strokeWidth="0.1"
+              />
+            </g>
+          );
+        })}
+        <text
+          x={z.x}
+          y={z.y - z.radius - 0.6}
+          textAnchor="middle"
+          fontSize="1.9"
+          fontFamily="var(--font-mono)"
+          fill={color}
+          fontWeight={700}
+          transform={uprightText(cam, z.x, z.y - z.radius - 0.6)}
+        >
+          MINAS
+        </text>
+      </g>
+    );
+  }
   if (z.kind === "gas") {
     return (
       <g>
@@ -2153,6 +2206,44 @@ function PrisonGlyph({ s, color }: { s: Structure; color: string }) {
   );
 }
 
+/** NINHO DE METRALHADORA: sacos de areia em ferradura, tripé e cano — uma posição
+ *  fixa que fecha o corredor enquanto houver guarnição por perto. */
+function NinhoGlyph({ s, color }: { s: Structure; color: string }) {
+  const R = s.radius;
+  const x = s.x;
+  const y = s.y;
+  return (
+    <g data-testid="structure-ninho">
+      <ellipse cx={x} cy={y + R * 0.25} rx={R * 1.5} ry={R * 0.9} fill="oklch(0.16 0.01 70 / 0.45)" />
+      {[-1, 0, 1].map((row) => (
+        <g key={row}>
+          <path
+            d={`M ${x - R * 1.25} ${y + row * R * 0.32} Q ${x} ${y - R * 0.9 + row * R * 0.32} ${x + R * 1.25} ${y + row * R * 0.32}`}
+            fill="none"
+            stroke={row === 1 ? "oklch(0.48 0.06 75)" : "oklch(0.58 0.07 78)"}
+            strokeWidth={R * 0.34}
+            strokeLinecap="round"
+          />
+          <path
+            d={`M ${x - R * 1.25} ${y + row * R * 0.32} Q ${x} ${y - R * 0.9 + row * R * 0.32} ${x + R * 1.25} ${y + row * R * 0.32}`}
+            fill="none"
+            stroke="oklch(0.32 0.04 70 / 0.55)"
+            strokeWidth={R * 0.08}
+            strokeDasharray="0.3 0.35"
+          />
+        </g>
+      ))}
+      <line x1={x} y1={y + R * 0.1} x2={x} y2={y - R * 0.55} stroke="oklch(0.2 0.02 60)" strokeWidth={R * 0.12} />
+      <line x1={x - R * 0.35} y1={y + R * 0.35} x2={x + R * 0.35} y2={y + R * 0.35} stroke="oklch(0.2 0.02 60)" strokeWidth={R * 0.1} />
+      <line x1={x} y1={y - R * 0.45} x2={x + R * 1.15} y2={y - R * 0.65} stroke={color} strokeWidth={R * 0.18} strokeLinecap="round" />
+      <circle cx={x} cy={y - R * 0.5} r={R * 0.2} fill="oklch(0.25 0.02 60)" stroke={color} strokeWidth={R * 0.06} />
+      {s.recoil > 0.3 && (
+        <circle cx={x + R * 1.2} cy={y - R * 0.67} r={R * 0.35} fill="oklch(0.95 0.18 85)" opacity={s.recoil * 0.8} />
+      )}
+    </g>
+  );
+}
+
 function StructureGlyph({
   structure: s,
   cam,
@@ -2181,6 +2272,8 @@ function StructureGlyph({
         <BasePrincipalGlyph s={s} color={color} />
       ) : s.kind === "prisao" ? (
         <PrisonGlyph s={s} color={color} />
+      ) : s.kind === "ninho" ? (
+        <NinhoGlyph s={s} color={color} />
       ) : (
         <TowerGlyph s={s} color={color} />
       )}

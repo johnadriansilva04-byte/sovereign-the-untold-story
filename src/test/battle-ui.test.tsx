@@ -749,3 +749,47 @@ describe("interface da batalha", () => {
     expect(wpx).toBeGreaterThan(hpx);
   });
 });
+
+describe("defesas de terreno no teatro", () => {
+  it("desenha o campo minado e o ninho de metralhadora", () => {
+    const config = buildBattleConfig({
+      nation: defaultNation,
+      mission: missionById("m-apagao"),
+      deck: startingDeck,
+      commander: commanders[0]!,
+      doctrine: commanders[0]!.doctrine,
+      seed: 17,
+    });
+    const state = createBattle(config);
+    state.zones.push({
+      id: "z-minas",
+      kind: "minas",
+      side: "blue",
+      x: 100,
+      y: WORLD_H / 2,
+      radius: 6,
+      remaining: 30,
+      magnitude: 55,
+    });
+    state.blue.command = 999;
+    state.blue.deck.hand[0] = { cardId: "sup-ninho", ready: true };
+    deploy(state, "blue", "sup-ninho", 112, WORLD_H / 2);
+    render(
+      <BattleArena
+        state={state}
+        selectedUnitId={null}
+        onSelectUnit={vi.fn()}
+        onMoveSelected={vi.fn()}
+        onMoveGroup={vi.fn()}
+        operationActive={false}
+        baseLabels={{}}
+        originId={null}
+        destination={null}
+        onPickOrigin={vi.fn()}
+        onPickDestination={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId("zone-minas")).toBeInTheDocument();
+    expect(screen.getByTestId("structure-ninho")).toBeInTheDocument();
+  });
+});

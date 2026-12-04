@@ -12,6 +12,7 @@ import {
   stepBattle,
   takeoverProduction,
 } from "@/game/battle/engine";
+import { aiTickSide } from "@/game/battle/ai";
 import { buildBattleConfig, defaultNation, missionById } from "@/game/battle/missions";
 import type { BattleConfig, BattleState, BattleUnit, Side } from "@/game/battle/types";
 
@@ -263,5 +264,70 @@ describe("ponte construível", () => {
     // O tabuleiro voltou para a lista de pontes do rio — cruzamento liberado.
     const band = state.config.arena.water![site.bandIndex]!;
     expect(band.bridges.length).toBe(1);
+  });
+});
+
+describe("economia de guerra da IA", () => {
+  it("engenheiro ocioso assume o canteiro e a fábrica entrega uma tropa", () => {
+    const state = createBattle(testConfig());
+    const terr = ownedTerritory(state, "red");
+    const eng = place(state, "red", "inf-engenheiro", terr.x, terr.y);
+    const before = state.red.units.filter((u) => u.alive).length;
+
+    state.t = 20;
+    aiTickSide(state, "red", 0.1);
+    expect(eng.prodTerritoryId).toBe(terr.id);
+    expect(eng.prodQueue?.length ?? 0).toBeGreaterThan(0);
+
+    for (
+      let i = 0;
+      i < 60 * 70 && state.red.units.filter((u) => u.alive).length <= before;
+      i++
+    ) {
+      stepBattle(state, 1 / 10);
+    }
+    expect(state.red.units.filter((u) => u.alive).length).toBeGreaterThan(before);
+  });
+
+  it("doutrina de pontes destaca engenheiro para erguer a travessia", () => {
+    const cfg = testConfig({ enemyDoctrine: "pontes" });
+    cfg.arena = arenaById("arena-rio");
+    const state = createBattle(cfg);
+    const base = state.structures.find((s) => s.side === "red" && s.kind === "base-principal")!;
+    const eng = place(state, "red", "inf-engenheiro", base.x, base.y);
+
+    state.t = 20;
+    aiTickSide(state, "red", 0.1);
+    expect(eng.bridgeSiteId).toBeTruthy();
+    expect(state.bridges?.some((b) => b.id === eng.bridgeSiteId)).toBe(true);
+  });
+});
+
+describe("defesas de terreno", () => {
+  it("campo minado fere a coluna inimiga", () => {
+    const state = createBattle(testConfig());
+    const red = place(state, "red", "inf-fuzileiros", 0, 0);
+    state.blue.command = 999;
+    state.blue.deck.hand[0] = { cardId: "sup-minas", ready: true };
+    expect(deploy(state, "blue", "sup-minas", red.x, red.y)).toBe(true);
+
+    const redHp = red.hp;
+    for (let i = 0; i < 20; i++) stepBattle(state, 0.1);
+    expect(red.hp).toBeLessThan(redHp);
+  });
+
+  it("ninho de metralhadora atira com guarnição aliada próxima", () => {
+    const state = createBattle(testConfig());
+    const blue = place(state, "blue", "inf-fuzileiros", 0, 0);
+    state.blue.command = 999;
+    state.blue.deck.hand[0] = { cardId: "sup-ninho", ready: true };
+    expect(deploy(state, "blue", "sup-ninho", blue.x, blue.y)).toBe(true);
+    const nest = state.structures.find((s) => s.kind === "ninho");
+    expect(nest).toBeTruthy();
+
+    const red = place(state, "red", "inf-fuzileiros", blue.x + 12, blue.y);
+    const redHp = red.hp;
+    for (let i = 0; i < 40; i++) stepBattle(state, 0.1);
+    expect(red.hp).toBeLessThan(redHp);
   });
 });

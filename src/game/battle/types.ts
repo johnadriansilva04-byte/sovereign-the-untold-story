@@ -185,7 +185,9 @@ export type SupportAbility =
   | "evacuacao"
   | "reconhecimento"
   | "paraquedistas"
-  | "bombardeiro";
+  | "bombardeiro"
+  | "minas"
+  | "ninho";
 
 export type Card = MilitaryCard | SupportCard;
 
@@ -236,7 +238,12 @@ export interface Territory {
 }
 
 // Estrutura fixa do motor (base principal, torre defensiva ou base avançada).
-export type StructureKind = "base-principal" | "torre" | "base-avancada" | "prisao";
+export type StructureKind =
+  | "base-principal"
+  | "torre"
+  | "base-avancada"
+  | "prisao"
+  | "ninho";
 
 export interface StructureSpec {
   id: string;
@@ -622,7 +629,7 @@ export interface VisualEffect {
 
 export interface EffectZone {
   id: string;
-  kind: "fumaca" | "gas" | "barricada" | "reparacao" | "reconhecimento";
+  kind: "fumaca" | "gas" | "barricada" | "reparacao" | "reconhecimento" | "minas";
   side: Side;
   x: number;
   y: number;

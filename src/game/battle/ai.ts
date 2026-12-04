@@ -24,6 +24,8 @@ import {
   MAX_UNITS_PER_SIDE,
   nextRandom,
   other,
+  setBridgeMission,
+  setProduction,
   startCapture,
 } from "./engine";
 import { HOME_POINT, WORLD_X_MAX, WORLD_X_MIN, WORLD_Y_MAX, WORLD_Y_MIN } from "./world";
@@ -100,6 +102,8 @@ interface AiMemory {
   lastCaptureAt: number;
   /** Última vez que a IA deslocou tropas para defender a Base Principal. */
   lastBaseDefenseAt: number;
+  /** Última designação de canteiro/ponte para engenheiros (não repete a cada tick). */
+  lastEconomyAt: number;
   /** Última leitura de HP da base — uma queda denuncia fogo mesmo sem contato visual. */
   baseHpSeen?: number;
 }
@@ -124,6 +128,7 @@ function memFor(state: BattleState, side: Side): AiMemory {
         lastRecalAt: -999,
         lastCaptureAt: -999,
         lastBaseDefenseAt: -999,
+        lastEconomyAt: -999,
       },
       red: {
         cooldown: 0,
@@ -133,6 +138,7 @@ function memFor(state: BattleState, side: Side): AiMemory {
         lastRecalAt: -999,
         lastCaptureAt: -999,
         lastBaseDefenseAt: -999,
+        lastEconomyAt: -999,
       },
     };
     memory.set(state, both);
@@ -183,6 +189,9 @@ function stepAi(
   const planWeights =
     doctrine && side === "red" ? { ...mem.weights, ...doctrine.weights } : mem.weights;
   const plan = planTurn(state, side, planWeights);
+  // ECONOMIA DE GUERRA: engenheiros ociosos assumem canteiro (produção) ou ponte.
+  // Roda mesmo quando não há carta pronta — a fábrica não depende do baralho.
+  aiEconomyTick(state, side, mem);
   if (plan.deploys.length === 0) return;
 
   let spent = 0;
@@ -396,6 +405,67 @@ function escortRetreatingHero(state: BattleState, side: Side): void {
     u.escortId = heroId;
     delete u.goalX;
     delete u.goalY;
+  }
+}
+
+// ECONOMIA DE GUERRA: a IA usa a MESMA fábrica territorial do jogador. Engenheiro
+// ocioso recebe um canteiro aliado e uma fila coerente com a doutrina; na doutrina de
+// pontes, um deles fecha a travessia primeiro. A fila mistura infantaria, blindado e
+// artilharia — a coluna que nasce não é um bloco de um só tipo.
+const AI_PRODUCTION_BY_DOCTRINE: Record<string, string[]> = {
+  Mecanizada: ["bld-tanque", "bld-vbld", "inf-fuzileiros"],
+  "Poder de fogo": ["art-canhao", "art-obus", "inf-fuzileiros"],
+  "Defesa territorial": ["inf-fuzileiros", "inf-antitanque", "art-canhao"],
+  Mobilidade: ["inf-fuzileiros", "bld-caca-tanques", "inf-assalto"],
+  "Operações combinadas": ["inf-fuzileiros", "bld-tanque", "art-canhao"],
+};
+
+function aiProductionQueue(u: BattleUnit, doctrine: string): string[] {
+  const base = AI_PRODUCTION_BY_DOCTRINE[doctrine] ?? ["inf-fuzileiros", "inf-assalto"];
+  return base.filter((id) => u.producer?.some((p) => p.cardId === id));
+}
+
+function aiEconomyTick(state: BattleState, side: Side, mem: AiMemory): void {
+  if (state.t - mem.lastEconomyAt < 8) return;
+  mem.lastEconomyAt = state.t;
+  const cfg = sideState(state, side);
+  const engineers = cfg.units.filter((u) => u.alive && u.builder && u.producer?.length);
+  if (engineers.length === 0) return;
+  const owned = state.territories.filter((t) => t.owner === side);
+  const bridgeDoctrine = state.config.enemyDoctrine === "pontes" && side === "red";
+  const claimedBridges = new Set(
+    cfg.units.map((u) => u.bridgeSiteId).filter((id): id is string => Boolean(id)),
+  );
+  for (const u of engineers) {
+    if (u.prodQueue?.length || u.prodCardId || u.bridgeSiteId) continue;
+    if (u.buildTerritoryId || u.buildReservedId) continue;
+    // Engenheiro com destino explícito está em marcha (ordem do jogador/IA): a
+    // economia espera ele chegar. Assumir o canteiro no meio do caminho trocava o
+    // rumo a cada 8 s e fazia o construtor oscilar.
+    if (u.goalX !== undefined || u.goalY !== undefined) continue;
+    if (bridgeDoctrine && state.bridges?.length) {
+      const site = state.bridges
+        .filter((b) => !b.built && !claimedBridges.has(b.id))
+        .sort((a, b) => dist(u.x, u.y, a.x, a.y) - dist(u.x, u.y, b.x, b.y))[0];
+      if (site && setBridgeMission(state, side, { unitId: u.id }, site.id) > 0) {
+        claimedBridges.add(site.id);
+        pushAiLog(state, side, "Engenheiro designado para erguer a ponte de assalto.");
+        continue;
+      }
+    }
+    if (owned.length === 0) continue;
+    const territory = [...owned].sort(
+      (a, b) => dist(u.x, u.y, a.x, a.y) - dist(u.x, u.y, b.x, b.y),
+    )[0]!;
+    const queue = aiProductionQueue(u, cfg.doctrine);
+    if (queue.length === 0) continue;
+    if (setProduction(state, side, { unitId: u.id }, queue, territory.id) > 0) {
+      pushAiLog(
+        state,
+        side,
+        `Canteiro de ${territory.name} assume a linha: ${queue.map((id) => cardById(id).name).join(", ")}.`,
+      );
+    }
   }
 }
 
@@ -1120,6 +1190,15 @@ function scoreSupport(
     case "barricada":
       score += defensive ? 1.3 * weights.support : -0.4;
       break;
+    case "minas":
+      // O campo minado é barato e fecha gargalo: vale na defesa e quando a coluna
+      // inimiga está concentrada num corredor.
+      score += defensive || enemyCluster >= 2 ? 1.5 * weights.support : -0.5;
+      break;
+    case "ninho":
+      // Posição fixa só compensa quando há guarnição e uma frente para segurar.
+      score += defensive && cfg.units.some((u) => u.alive) ? 1.4 * weights.support : 0.2;
+      break;
     case "interferencia":
       score += read.enemyArtillery + read.enemyAir > 0 ? 1.8 * weights.support : -0.9;
       break;
@@ -1366,6 +1445,18 @@ function supportTarget(
       return clampToWorld(anchor);
     }
     return clampToWorld(cluster ?? target);
+  }
+  // MINAS: no gargalo. Se há rio, o mineiro fecha a cabeceira da ponte; sem rio, cobre
+  // a posição que a IA está defendendo (ou a frente, quando avança).
+  if (card.ability === "minas") {
+    const bridge = bridgeheadFor(state, side);
+    if (bridge) return clampToWorld(bridge);
+    return clampToWorld(defensive ? target : frontCentroid(state, side));
+  }
+  // NINHO: posição fixa que fecha o corredor — fica sobre o objetivo defendido, um
+  // pouco atrás da linha, para a guarnição próxima operar a metralhadora.
+  if (card.ability === "ninho") {
+    return clampToWorld({ x: target.x, y: target.y });
   }
   // Cartas locais: empregadas onde estão as forças próprias (ou sobre o objetivo, na defesa).
   const anchor = defensive ? target : frontCentroid(state, side);
