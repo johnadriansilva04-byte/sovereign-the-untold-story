@@ -833,22 +833,25 @@ export function BattleView({
           />
 
           <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
-            <OrderBar
-              onOrder={handleOrder}
-              hasSelection={Boolean(selectedUnitId)}
-              selectionLabel={
-                selectedUnit
-                  ? selectedGroupId && selectedTroopSize > 1
+            {/* MANDATOS CONTEXTUAIS: a barra fixa só aparece com tropa selecionada; o
+                menu principal fica junto da tropa, na arena. Sem seleção, nada ocupa a
+                tela — o jogador clica na tropa para receber os mandatos. */}
+            {selectedUnit && (
+              <OrderBar
+                onOrder={handleOrder}
+                hasSelection
+                selectionLabel={
+                  selectedGroupId && selectedTroopSize > 1
                     ? `${selectedUnit.groupLabel ?? "Tropa"} · ${selectedTroopSize}`
                     : selectedUnit.name
-                  : null
-              }
-              activeOrder={selectedUnit?.order ?? null}
-              captureTarget={
-                captureTargetUnit ? { id: captureTargetUnit.id, name: "chanceler" } : null
-              }
-              onCapture={handleCapture}
-            />
+                }
+                activeOrder={selectedUnit.order ?? null}
+                captureTarget={
+                  captureTargetUnit ? { id: captureTargetUnit.id, name: "chanceler" } : null
+                }
+                onCapture={handleCapture}
+              />
+            )}
             {selectedUnit ? (
               <SelectedUnitStrip
                 unit={selectedUnit}

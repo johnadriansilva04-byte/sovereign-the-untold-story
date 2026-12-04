@@ -8,13 +8,21 @@ import {
 } from "react";
 
 import { cn } from "@/lib/utils";
-import { originFor } from "@/game/battle/engine";
+import { militaryById } from "@/game/battle/catalog";
+import {
+  assignEscort,
+  issueOrder,
+  originFor,
+  setBridgeMission,
+  setProduction,
+} from "@/game/battle/engine";
 import { polygonPath, voronoiRegions, type Polygon } from "@/game/battle/regions";
 
 import {
   cameraFor,
   cameraMatrix3d,
   cameraScale,
+  projectPoint,
   standMatrix,
   stageToWorld,
   uprightText,
@@ -23,6 +31,7 @@ import {
   FIELD_MARGIN_Y,
   FIELD_W,
   HOME_POINT,
+  HUD_TOP_INSET,
   WORLD_H,
   WORLD_W,
   type Camera,
@@ -36,6 +45,7 @@ import type {
   DeployTarget,
   EffectZone,
   Obstacle,
+  Order,
   Projectile,
   Side,
   Structure,
@@ -868,9 +878,13 @@ export function BattleArena({
   // inteiro, sem precisar repetir a ordem unidade a unidade. Selecionar uma unidade de
   // outro lançamento troca a tropa ativa (Tropa A, depois Tropa B, ...).
   const [selectedGroup, setSelectedGroup] = useState<string | null>(null);
+  // SEGUNDO CLIQUE NO MEMBRO: a seleção desce da TROPA para o INDIVÍDUO. O menu de
+  // mandatos passa a mandar só naquela peça; "Ver tropa" devolve o comando ao bloco.
+  const [individualMode, setIndividualMode] = useState(false);
   useEffect(() => {
     if (!selectedUnitId) {
       setSelectedGroup(null);
+      setIndividualMode(false);
       return;
     }
     const u = [...state.blue.units, ...state.red.units].find((x) => x.id === selectedUnitId);
@@ -956,7 +970,19 @@ export function BattleArena({
     // Clique sobre uma unidade ALIADA: seleciona-a (ou desmarca se já estava).
     const hitId = pickAllyUnit(coords.x, coords.y);
     if (hitId) {
-      onSelectUnit(hitId === selectedUnitId ? null : hitId);
+      if (hitId === selectedUnitId) {
+        onSelectUnit(null);
+        setIndividualMode(false);
+        return;
+      }
+      // Segundo clique num MEMBRO da tropa já selecionada desce ao indivíduo.
+      const hit = allyUnits.find((u) => u.id === hitId);
+      if (selectedUnitId && selectedGroup && hit?.groupId === selectedGroup) {
+        setIndividualMode(true);
+      } else {
+        setIndividualMode(false);
+      }
+      onSelectUnit(hitId);
       return;
     }
     // Com uma tropa selecionada, o clique no restante do teatro é uma ORDEM de
@@ -976,8 +1002,11 @@ export function BattleArena({
     const groupSize = selectedGroup
       ? state.blue.units.filter((u) => u.alive && u.groupId === selectedGroup).length
       : 0;
-    if (selectedGroup && groupSize > 1) onMoveGroup(selectedGroup, x, y, target);
-    else onMoveSelected(selectedUnitId, x, y, target);
+    if (selectedGroup && groupSize > 1 && !individualMode) {
+      onMoveGroup(selectedGroup, x, y, target);
+    } else {
+      onMoveSelected(selectedUnitId, x, y, target);
+    }
   };
 
   // Base de lançamento aliada sob o toque (base principal ou base avançada operacional).
@@ -1374,6 +1403,73 @@ export function BattleArena({
     [territoryKey, regionPolys, cam],
   );
 
+  // MENU DE MANDATOS: aparece junto da tropa clicada, não numa barra fixa. A seleção
+  // manda no PELOTÃO ou, no modo indivíduo, só na peça clicada.
+  const selectedUnit = selectedUnitId
+    ? (allyUnits.find((u) => u.id === selectedUnitId) ?? null)
+    : null;
+  const selectedTroopSize = selectedGroup
+    ? allyUnits.filter((u) => u.alive && u.groupId === selectedGroup).length
+    : 0;
+  const mandateSel: { groupId?: string; unitId?: string } =
+    individualMode || !selectedGroup || selectedTroopSize <= 1
+      ? selectedUnit
+        ? { unitId: selectedUnit.id }
+        : {}
+      : { groupId: selectedGroup };
+  const mandateOrder = (order: Order) => {
+    if (!selectedUnit) return;
+    if (mandateSel.groupId) {
+      issueOrder(state, ally, order, undefined, undefined, { groupId: mandateSel.groupId });
+    } else {
+      issueOrder(state, ally, order, selectedUnit.id);
+    }
+  };
+  const mandateEscort = () => {
+    if (!selectedUnit || !heroUnit) return;
+    assignEscort(state, ally, heroUnit.id, mandateSel);
+  };
+  const nearestOwnedTerritory = selectedUnit
+    ? state.territories
+        .filter((t) => t.owner === ally)
+        .sort(
+          (a, b) =>
+            Math.hypot(a.x - selectedUnit.x, a.y - selectedUnit.y) -
+            Math.hypot(b.x - selectedUnit.x, b.y - selectedUnit.y),
+        )[0]
+    : undefined;
+  const mandateProduce = (cardId: string) => {
+    if (!selectedUnit || !nearestOwnedTerritory) return;
+    setProduction(state, ally, mandateSel, [cardId], nearestOwnedTerritory.id);
+  };
+  const bridgeSite = selectedUnit
+    ? state.bridges
+        ?.filter((b) => !b.built)
+        .sort(
+          (a, b) =>
+            Math.hypot(a.x - selectedUnit.x, a.y - selectedUnit.y) -
+            Math.hypot(b.x - selectedUnit.x, b.y - selectedUnit.y),
+        )[0]
+    : undefined;
+  const mandateBridge = () => {
+    if (!selectedUnit || !bridgeSite) return;
+    setBridgeMission(state, ally, mandateSel, bridgeSite.id);
+  };
+  const menuPoint = selectedUnit ? projectPoint(cam, selectedUnit.x, selectedUnit.y) : null;
+  const producerOptions =
+    selectedUnit?.builder && selectedUnit.producer?.length
+      ? selectedUnit.producer.filter((p) => militaryById(p.cardId)).slice(0, 6)
+      : [];
+  const menuStyle = menuPoint
+    ? {
+        left: Math.min(Math.max(menuPoint.x + 14, 8), Math.max(8, stageW - 208)),
+        top: Math.min(
+          Math.max(menuPoint.y + 12, HUD_TOP_INSET + 8),
+          Math.max(HUD_TOP_INSET + 8, stageH - 286),
+        ),
+      }
+    : undefined;
+
   return (
     <div className="relative h-full w-full overflow-hidden">
       {/* Fundo do "teatro de operações": preenche os cantos que a inclinação da
@@ -1700,6 +1796,105 @@ export function BattleArena({
           />
         </div>
       </div>
+
+      {/* MENU DE MANDATOS CONTEXTUAL: fica junto da tropa selecionada, não numa barra
+          permanente. O jogador dá o mandato e o motor executa a missão pré-estabelecida. */}
+      {selectedUnit && menuStyle && (
+        <div
+          data-testid="troop-mandates"
+          className="absolute z-40 w-48 border border-border bg-background/95 p-1.5 shadow-xl backdrop-blur-sm"
+          style={menuStyle}
+        >
+          <div className="mb-1 flex items-center justify-between gap-2 border-b border-border/60 pb-1">
+            <span className="truncate font-mono text-[10px] uppercase tracking-wider text-primary">
+              {selectedUnit.groupLabel ?? selectedUnit.name}
+              {individualMode
+                ? " · indivíduo"
+                : selectedTroopSize > 1
+                  ? ` · ${selectedTroopSize}`
+                  : ""}
+            </span>
+            <button
+              type="button"
+              onClick={() => onSelectUnit(null)}
+              title="Fechar mandatos"
+              className="px-1 font-mono text-[11px] text-muted-foreground hover:text-primary"
+            >
+              ×
+            </button>
+          </div>
+          <div className="grid grid-cols-2 gap-1">
+            {(
+              [
+                ["avancar", "Avançar", "▲"],
+                ["defender", "Defender", "◆"],
+                ["recuar", "Recuar", "▼"],
+                ["manter", "Manter", "■"],
+              ] as const
+            ).map(([order, label, icon]) => (
+              <button
+                key={order}
+                type="button"
+                onClick={() => mandateOrder(order)}
+                className="flex items-center gap-1 border border-border px-1.5 py-1 font-mono text-[9px] uppercase tracking-wider text-muted-foreground transition hover:border-primary hover:text-primary"
+              >
+                <span aria-hidden>{icon}</span>
+                {label}
+              </button>
+            ))}
+            {heroUnit && selectedUnit.id !== heroUnit.id && (
+              <button
+                type="button"
+                onClick={mandateEscort}
+                className="col-span-2 border border-border px-1.5 py-1 font-mono text-[9px] uppercase tracking-wider text-muted-foreground transition hover:border-primary hover:text-primary"
+              >
+                Escoltar chanceler
+              </button>
+            )}
+            {selectedUnit.builder && bridgeSite && (
+              <button
+                type="button"
+                onClick={mandateBridge}
+                className="col-span-2 border border-border px-1.5 py-1 font-mono text-[9px] uppercase tracking-wider text-muted-foreground transition hover:border-primary hover:text-primary"
+              >
+                Construir ponte
+              </button>
+            )}
+            {selectedGroup && selectedTroopSize > 1 && (
+              <button
+                type="button"
+                onClick={() => setIndividualMode((v) => !v)}
+                className="col-span-2 border border-dashed border-border px-1.5 py-1 font-mono text-[9px] uppercase tracking-wider text-muted-foreground transition hover:border-primary hover:text-primary"
+              >
+                {individualMode ? "Comandar a tropa" : "Comandar só este"}
+              </button>
+            )}
+          </div>
+          {producerOptions.length > 0 && (
+            <div className="mt-1 border-t border-border/60 pt-1">
+              <div className="mb-0.5 font-mono text-[8px] uppercase tracking-wider text-muted-foreground">
+                Produzir no canteiro
+              </div>
+              <div className="flex flex-wrap gap-1">
+                {producerOptions.map((p) => {
+                  const card = militaryById(p.cardId);
+                  return (
+                    <button
+                      key={p.cardId}
+                      type="button"
+                      onClick={() => mandateProduce(p.cardId)}
+                      title={`${card?.name ?? p.cardId} · ${p.buildTime}s`}
+                      className="border border-border px-1 py-0.5 font-mono text-[8px] uppercase tracking-wider text-muted-foreground transition hover:border-primary hover:text-primary"
+                    >
+                      {card?.short ?? p.cardId}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Bases de lançamento numeradas (teclas 1-6): só durante uma operação, para o
           jogador saber onde tocar ou qual número apertar. A numeração é estável na

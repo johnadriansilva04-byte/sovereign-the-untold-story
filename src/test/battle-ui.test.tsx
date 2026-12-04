@@ -522,6 +522,51 @@ describe("interface da batalha", () => {
     expect(screen.getAllByTestId("battle-minimap").length).toBeGreaterThan(0);
   });
 
+  it("menu contextual de mandatos comanda a tropa e produz no canteiro", () => {
+    const config = buildBattleConfig({
+      nation: defaultNation,
+      mission: missionById("m-apagao"),
+      deck: startingDeck,
+      commander: commanders[0]!,
+      doctrine: commanders[0]!.doctrine,
+      seed: 23,
+    });
+    const state = createBattle(config);
+    state.territories[0]!.owner = "blue";
+    state.blue.command = 999;
+    state.blue.deck.hand[0] = { cardId: "inf-engenheiro", ready: true };
+    expect(deploy(state, "blue", "inf-engenheiro", 50, 20)).toBe(true);
+    const eng = state.blue.units.find((u) => u.alive && u.cardId === "inf-engenheiro")!;
+    // Um segundo membro no MESMO pelotão: o menu oferece descer ao indivíduo.
+    state.blue.units.push({ ...eng, id: `${eng.id}-mate`, x: eng.x + 2 });
+    render(
+      <BattleArena
+        state={state}
+        selectedUnitId={eng.id}
+        onSelectUnit={vi.fn()}
+        onMoveSelected={vi.fn()}
+        onMoveGroup={vi.fn()}
+        operationActive={false}
+        baseLabels={{}}
+        originId={null}
+        destination={null}
+        onPickOrigin={vi.fn()}
+        onPickDestination={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId("troop-mandates")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Escoltar chanceler/ })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Recuar/ }));
+    expect(eng.order).toBe("recuar");
+    fireEvent.click(screen.getByTitle(/Fuzileiros/));
+    expect(eng.prodQueue).toContain("inf-fuzileiros");
+    expect(eng.prodTerritoryId).toBe(state.territories[0]!.id);
+    // O segundo clique no membro desce ao indivíduo; o botão devolve o comando à tropa.
+    fireEvent.click(screen.getByRole("button", { name: /Comandar só este/ }));
+    expect(screen.getByText(/indivíduo/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Comandar a tropa/ })).toBeInTheDocument();
+  });
+
   it("desenha o teatro com câmera em perspectiva alinhada, sem mudar a lógica", () => {
     const config = buildBattleConfig({
       nation: defaultNation,
