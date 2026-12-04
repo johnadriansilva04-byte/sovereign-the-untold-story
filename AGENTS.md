@@ -28,3 +28,36 @@ use the editor.
   own key and store it in Secrets.
 - **Secrets.** Lovable manages them. Do not put secret values in the repo.
 <!-- LOVABLE:END -->
+
+<!-- SOVEREIGN:GRAN-STRATEGY (notas de trabalho do agente — fora do bloco Lovable) -->
+## Roadmap: guerra territorial (sessão 2026)
+
+Já implementado e commitado (main): realismo de combate (dispersão/supressão/rout/
+decals/aceleração), guarnição de estruturas, contra-bateria, doutrinas por capítulo
+(src/game/battle/doctrines.ts), produção territorial automática (updateProduction,
+setProduction, warPlan em BattleConfig), ponte construível (BridgeSite,
+setBridgeMission — rio nasce bloqueado, retângulo volta a water[].bridges ao concluir).
+
+### Backlog aprovado pelo usuário (ordem)
+1. Produção por BASE/canteiro com múltiplas linhas simultâneas (1 por engenheiro);
+   infantaria produzida auto-guarnece armas pesadas (canhão/torre) salvo ordem.
+2. Ordem PREDITIVA: programar destino/missão de tropa antes dela existir (fila de
+   ordens esperando o pelotão se formar — "Tropa X → setor Y").
+3. Especialista trocável: engenheiro de canhão assume fábrica de infantaria
+   (setProduction já aceita nova fila; falta carta de engenheiro especializada e
+   UI). Território neutro central = zona que decide vantagem (design pendente:
+   renda dobrada? controle de pontes?).
+4. Visual de cidade: cerca quebrável no contorno, identidade por dono, arruamento;
+   minimapa + câmera do mapa gigante seguindo chanceler com retorno suave.
+5. UI de mandatos: menu contextual por tropa (clique na tropa → listinha de
+   mandatos: avançar/defender/recuar/escoltar chanceler/produzir/construir ponte);
+   2º clique no membro desce p/ indivíduo (assignEscort já aceita unitId).
+6. IA usando produção e pontes conforme doutrina; mineiro espalhando minas;
+   muro/ninho de MG construíveis; tropas mistas 15-25.
+
+Regras do jogo (usuário): meta sempre a mesma — construir/proteger OU destruir
+pontes, atravessar, aniquilar todas as bases inimigas (victory "annihilation").
+Missões por ordem são PRÉ-ESTABELECIDAS e automáticas (avançar→ponte, defender→
+fortificar, recuar→fallback); jogador só dá o mandato e intervém quando quer.
+Efetivo alvo 200-300/lado; esquadrões de ~15-25; ~20-30min por partida.
+Testes: npx vitest run (e2e ~60s); typecheck npx tsc --noEmit.
