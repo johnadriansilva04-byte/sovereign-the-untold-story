@@ -26,6 +26,7 @@ import {
   WORLD_H,
   WORLD_W,
   type Camera,
+  type CameraFocus,
   type CameraView,
 } from "@/game/battle/world";
 import type {
@@ -707,6 +708,104 @@ function TerrainDetailGlyph({
   );
 }
 
+/** MINIMAPA: visão geral sempre visível, com o recorte da câmera quando ela aproxima.
+ *  Clicar num ponto leva a câmera para lá (o mapa grande continua atrás). */
+function BattleMinimap({
+  state,
+  focus,
+  onFocus,
+}: {
+  state: BattleState;
+  focus: CameraFocus | null;
+  onFocus: (x: number, y: number) => void;
+}) {
+  const W = 168;
+  const H = Math.round((W * WORLD_H) / WORLD_W);
+  const sx = (x: number) => (x / WORLD_W) * W;
+  const sy = (y: number) => (y / WORLD_H) * H;
+  const units = [...state.blue.units, ...state.red.units].filter((u) => u.alive);
+  const hero = units.find((u) => u.hero);
+  const zoom = focus?.zoom ?? 1;
+  const vw = (WORLD_W / zoom) * (W / WORLD_W);
+  const vh = (WORLD_H / zoom) * (H / WORLD_H);
+  const vx = sx(focus?.x ?? WORLD_W / 2) - vw / 2;
+  const vy = sy(focus?.y ?? WORLD_H / 2) - vh / 2;
+  const handleClick = (e: ReactPointerEvent<SVGSVGElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    onFocus(
+      ((e.clientX - rect.left) / rect.width) * WORLD_W,
+      ((e.clientY - rect.top) / rect.height) * WORLD_H,
+    );
+  };
+  return (
+    <svg
+      data-testid="battle-minimap"
+      aria-label="Minimapa do teatro"
+      viewBox={`0 0 ${W} ${H}`}
+      className="block h-auto w-full cursor-crosshair border border-border/80 bg-background/90 shadow-lg"
+      onPointerDown={handleClick}
+    >
+      <rect width={W} height={H} fill="oklch(0.1 0.01 80)" />
+      {state.territories.map((t) => (
+        <circle
+          key={t.id}
+          cx={sx(t.x)}
+          cy={sy(t.y)}
+          r={Math.max(2.2, t.radius * (W / WORLD_W) * 0.9)}
+          fill={t.owner === "neutro" ? "oklch(0.55 0.02 85)" : sideColor(t.owner)}
+          fillOpacity={t.strategic ? 0.95 : 0.45}
+          stroke={t.strategic ? "var(--primary)" : "none"}
+          strokeWidth={t.strategic ? 1.1 : 0}
+        />
+      ))}
+      {state.structures.map((s) =>
+        s.alive ? (
+          <rect
+            key={s.id}
+            x={sx(s.x) - 1.6}
+            y={sy(s.y) - 1.6}
+            width={3.2}
+            height={3.2}
+            fill={sideColor(s.side)}
+          />
+        ) : null,
+      )}
+      {units.map((u) => (
+        <circle
+          key={u.id}
+          cx={sx(u.x)}
+          cy={sy(u.y)}
+          r={u.hero ? 2.4 : 1.1}
+          fill={sideColor(u.side)}
+          fillOpacity={u.hero ? 1 : 0.75}
+        />
+      ))}
+      {hero && (
+        <circle
+          cx={sx(hero.x)}
+          cy={sy(hero.y)}
+          r={4.2}
+          fill="none"
+          stroke="var(--primary)"
+          strokeWidth={1.2}
+        />
+      )}
+      {zoom > 1 && (
+        <rect
+          x={vx}
+          y={vy}
+          width={vw}
+          height={vh}
+          fill="none"
+          stroke="var(--primary)"
+          strokeWidth={1.2}
+        />
+      )}
+    </svg>
+  );
+}
+
 export function BattleArena({
   state,
   localSide = "blue",
@@ -732,6 +831,36 @@ export function BattleArena({
   const foe: Side = localSide === "blue" ? "red" : "blue";
   const allyUnits = state[ally].units;
   const foeUnits = state[foe].units;
+  // CÂMERA DE COMANDO: o mapa gigante continua visível, mas o jogador pode aproximar
+  // num ponto (clique no minimapa) ou SEGUIR o chanceler. `null` = mapa inteiro.
+  const [cameraFocus, setCameraFocus] = useState<CameraFocus | null>(null);
+  const [followHero, setFollowHero] = useState(false);
+  const heroUnit = allyUnits.find((u) => u.alive && u.hero);
+  useEffect(() => {
+    if (!followHero) return;
+    let raf = 0;
+    let last = 0;
+    const tick = (now: number) => {
+      if (now - last > 120) {
+        last = now;
+        const hero = state[ally].units.find((u) => u.alive && u.hero);
+        if (hero) setCameraFocus({ x: hero.x, y: hero.y, zoom: 1.7 });
+        else setFollowHero(false);
+      }
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [followHero, state, ally]);
+  const toggleFollowHero = () => {
+    if (followHero) {
+      setFollowHero(false);
+      setCameraFocus(null);
+      return;
+    }
+    setFollowHero(true);
+    if (heroUnit) setCameraFocus({ x: heroUnit.x, y: heroUnit.y, zoom: 1.7 });
+  };
   // Tamanho de layout do palco: alimenta a câmera (encaixe uniforme + giro em retrato).
   const [stageSize, setStageSize] = useState<{ w: number; h: number } | null>(null);
   // TROPA SELECIONADA (grupo). O jogador clica numa unidade e toda a tropa do MESMO
@@ -759,7 +888,7 @@ export function BattleArena({
   // Sem medida (SSR/jsdom) cai num palco padrão 16:9 — o mesmo encaixe do navegador.
   const stageW = stageSize?.w ?? 960;
   const stageH = stageSize?.h ?? 540;
-  const cam: Camera = cameraFor(stageW, stageH, view);
+  const cam: Camera = cameraFor(stageW, stageH, view, cameraFocus ?? undefined);
   const arena = state.config.arena;
   const ground = GROUND_BY_TERRAIN[arena.terrain] ?? DEFAULT_GROUND;
   // REGIÕES TERRITORIAIS: cada ponto de expansão vira uma ÁREA COMPLETA (polígono de
@@ -787,7 +916,7 @@ export function BattleArena({
     const rect = stageRect();
     if (!rect || rect.width === 0 || rect.height === 0) return null;
     // A medida real do palco pode diferir da última observada; usa a atual para a câmera.
-    const live = cameraFor(rect.width, rect.height, view);
+    const live = cameraFor(rect.width, rect.height, view, cameraFocus ?? undefined);
     return stageToWorld(live, clientX - rect.left, clientY - rect.top);
   };
 
@@ -879,7 +1008,8 @@ export function BattleArena({
     let unitsPerPixel = 1;
     const rect = stageRect();
     if (rect && rect.width > 0 && rect.height > 0) {
-      unitsPerPixel = 1 / cameraScale(cameraFor(rect.width, rect.height, view));
+      unitsPerPixel =
+        1 / cameraScale(cameraFor(rect.width, rect.height, view, cameraFocus ?? undefined));
     }
     const tolerance = Math.max(14 * unitsPerPixel, 3.2);
     let best: { id: string; d: number } | null = null;
@@ -1232,7 +1362,9 @@ export function BattleArena({
 
   // REGIÕES: a geometria é fixa e só o DONO muda. Memorizar evita redesenhar dezenas de
   // polígonos a cada quadro; a chave é a assinatura de posse.
-  const territoryKey = state.territories.map((t) => t.owner ?? "-").join("|");
+  const territoryKey = state.territories
+    .map((t) => `${t.owner}:${Math.round(t.progress.blue)}:${Math.round(t.progress.red)}`)
+    .join("|");
   const regionLayer = useMemo(
     () =>
       state.territories.map((t, i) => (
@@ -1283,6 +1415,8 @@ export function BattleArena({
             transform: cameraMatrix3d(cam, stageW, stageH),
             transformOrigin: "0 0",
             transformStyle: "preserve-3d",
+            // Seguir o chanceler/voltar ao mapa inteiro desliza em vez de saltar.
+            transition: "transform 480ms cubic-bezier(0.2, 0.8, 0.2, 1)",
           }}
           onPointerDown={handlePointer}
           onPointerMove={handleMove}
@@ -1524,6 +1658,47 @@ export function BattleArena({
             )}
           </g>
         </svg>
+      </div>
+
+      {/* CÂMERA E MINIMAPA: o mapa grande continua atrás; estes controles aproximam no
+          chanceler ou num ponto do minimapa e voltam ao mapa inteiro com um clique. */}
+      <div className="pointer-events-none absolute right-2 top-32 z-30 flex w-40 flex-col items-end gap-1">
+        <div className="pointer-events-auto flex gap-1">
+          <button
+            type="button"
+            onClick={toggleFollowHero}
+            title={followHero ? "Voltar ao mapa inteiro" : "Aproximar e seguir o chanceler"}
+            className={cn(
+              "border px-1.5 py-0.5 font-mono text-[9px] uppercase tracking-wider transition",
+              followHero
+                ? "border-primary bg-primary/15 text-primary"
+                : "border-border bg-background/85 text-muted-foreground hover:border-primary hover:text-primary",
+            )}
+          >
+            {followHero ? "Soltar" : "Seguir"}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setFollowHero(false);
+              setCameraFocus(null);
+            }}
+            title="Ver o teatro inteiro"
+            className="border border-border bg-background/85 px-1.5 py-0.5 font-mono text-[9px] uppercase tracking-wider text-muted-foreground transition hover:border-primary hover:text-primary"
+          >
+            Mapa
+          </button>
+        </div>
+        <div className="pointer-events-auto w-40 border border-border/70 bg-background/80 p-0.5 backdrop-blur-sm">
+          <BattleMinimap
+            state={state}
+            focus={cameraFocus}
+            onFocus={(x, y) => {
+              setFollowHero(false);
+              setCameraFocus({ x, y, zoom: 1.8 });
+            }}
+          />
+        </div>
       </div>
 
       {/* Bases de lançamento numeradas (teclas 1-6): só durante uma operação, para o
@@ -2459,6 +2634,55 @@ function TerritoryFlagTower({
   );
 }
 
+/** ARRUAMENTO: duas ruas cruzadas e quarteirões discretos dentro da cidade dominada —
+ *  o suficiente para ler "assentamento" sem competir com as tropas. */
+function TerritoryStreets({ t, color }: { t: Territory; color: string }) {
+  const r = t.radius * 0.68;
+  return (
+    <g opacity={0.26} stroke={color} strokeWidth="0.18" strokeLinecap="round">
+      <line x1={t.x - r} y1={t.y - r * 0.3} x2={t.x + r} y2={t.y - r * 0.3} />
+      <line x1={t.x - r} y1={t.y + r * 0.34} x2={t.x + r} y2={t.y + r * 0.34} />
+      <line x1={t.x - r * 0.22} y1={t.y - r} x2={t.x - r * 0.22} y2={t.y + r} />
+      <line x1={t.x + r * 0.28} y1={t.y - r} x2={t.x + r * 0.28} y2={t.y + r} />
+    </g>
+  );
+}
+
+/** CERCA DO CONTORNO: cada território dominado vira uma cidade murada. A cerca é
+ *  segmentada e os trechos somem conforme o inimigo avança na captura — a brecha é a
+ *  leitura visual de que a região está sendo tomada. */
+function TerritoryFence({ t, color, breach }: { t: Territory; color: string; breach: number }) {
+  const segments = 18;
+  const r = t.radius * 0.96;
+  return (
+    <g data-testid={`territory-fence-${t.id}`} opacity={0.9}>
+      {Array.from({ length: segments }, (_, i) => {
+        if (breach / 100 > i / segments) return null;
+        const a0 = (i / segments) * Math.PI * 2;
+        const a1 = ((i + 1) / segments) * Math.PI * 2 - 0.055;
+        const x0 = t.x + Math.cos(a0) * r;
+        const y0 = t.y + Math.sin(a0) * r;
+        const x1 = t.x + Math.cos(a1) * r;
+        const y1 = t.y + Math.sin(a1) * r;
+        return (
+          <g key={`fence${i}`}>
+            <line
+              x1={x0}
+              y1={y0}
+              x2={x1}
+              y2={y1}
+              stroke={color}
+              strokeWidth="0.32"
+              strokeLinecap="round"
+            />
+            <circle cx={x0} cy={y0} r="0.2" fill={color} opacity={0.9} />
+          </g>
+        );
+      })}
+    </g>
+  );
+}
+
 function TerritoryGlyph({
   territory: t,
   region,
@@ -2474,6 +2698,7 @@ function TerritoryGlyph({
   const progress = Math.max(t.progress.blue, t.progress.red) / 100;
   const ringColor = t.progress.blue >= t.progress.red ? ALLY : ENEMY;
   const claim = owned ? color : "oklch(0.7 0.02 85 / 0.34)";
+  const breach = owned ? t.progress[t.owner === "blue" ? "red" : "blue"] : 0;
   const path = polygonPath(region);
   return (
     <g>
@@ -2551,6 +2776,10 @@ function TerritoryGlyph({
         data-world-x={t.x}
         data-world-y={t.y}
       />
+      {/* CIDADE: arruamento interno + cerca no contorno. A cerca abre brechas conforme a
+          captura inimiga avança. */}
+      {owned && <TerritoryStreets t={t} color={color} />}
+      {owned && <TerritoryFence t={t} color={color} breach={breach} />}
       {/* TORRE + BANDEIRA do dono: dominar o território ergue a torre. O `key` pelo
           lado remonta o glifo quando o território troca de mãos, repetindo o hasteamento. */}
       {owned && (

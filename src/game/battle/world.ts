@@ -244,7 +244,20 @@ export function cameraMatrix3d(cam: Camera, w: number, h: number): string {
  */
 export type CameraView = "table" | "aerial";
 
-export function cameraFor(w: number, h: number, view: CameraView = "table"): Camera {
+/** FOCO DA CÂMERA: ponto do mundo que fica no centro do palco. `zoom` 1 = mapa inteiro;
+ *  acima disso a câmera aproxima e o minimapa mostra o recorte. */
+export interface CameraFocus {
+  x: number;
+  y: number;
+  zoom?: number;
+}
+
+export function cameraFor(
+  w: number,
+  h: number,
+  view: CameraView = "table",
+  focus?: CameraFocus,
+): Camera {
   const orient = orientationFor(w, h);
   // Giro no plano: uma leve diagonal (mundo X desce para a direita) dá profundidade à mesa,
   // com a base aliada na ponta ESQUERDA e a inimiga na DIREITA. Mesmo valor em qualquer tela.
@@ -265,15 +278,20 @@ export function cameraFor(w: number, h: number, view: CameraView = "table"): Cam
   const visH = visBottom - visTop;
   const cx = w / 2;
   const cy = visTop + visH / 2;
-  // Escala-base unitária: a matriz afim mapeia o campo centrado na origem do palco.
+  // FOCO: o ponto do mundo que fica no centro do palco. Sem foco, o centro do mapa;
+  // com zoom > 1 (seguir o chanceler / clique no minimapa), a câmera aproxima.
+  const zoom = Math.max(1, Math.min(3, focus?.zoom ?? 1));
+  const fx = focus?.x ?? WORLD_W / 2;
+  const fy = focus?.y ?? WORLD_H / 2;
+  // Escala-base unitária: a matriz afim mapeia o campo centrado no FOCO.
   // `s` é resolvido depois, medindo a projeção REAL (inclinação inclusa).
   const affine = (s: number) => ({
     a: s * cos,
     b: s * sin,
     c: -s * sin,
     d: s * cos,
-    e: cx - (s * cos * (WORLD_W / 2) - s * sin * (WORLD_H / 2)),
-    f: cy - (s * sin * (WORLD_W / 2) + s * cos * (WORLD_H / 2)),
+    e: cx - (s * cos * fx - s * sin * fy),
+    f: cy - (s * sin * fx + s * cos * fy),
   });
   const build = (s: number): Camera => {
     const m = affine(s);
@@ -299,8 +317,8 @@ export function cameraFor(w: number, h: number, view: CameraView = "table"): Cam
   const bh = Math.max(...proj.map((p) => p.y)) - Math.min(...proj.map((p) => p.y));
   // Encaixe com folga MÍNIMA: a mesa cobre a área visível de fora a fora, sem cortar os
   // cantos. A folga é pequena de propósito — é o que elimina as faixas laterais.
-  const s = Math.min(w / bw, visH / bh) * 0.995;
-  return build(s);
+  const fit = Math.min(w / bw, visH / bh) * 0.995;
+  return build(fit * zoom);
 }
 
 /**

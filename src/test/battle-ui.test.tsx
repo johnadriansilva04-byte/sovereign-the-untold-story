@@ -10,6 +10,7 @@ import { buildBattleConfig, defaultNation, missionById } from "@/game/battle/mis
 import {
   cameraFor,
   orientationFor,
+  projectPoint,
   screenToWorld,
   spreadX,
   deepenY,
@@ -469,6 +470,58 @@ describe("interface da batalha", () => {
     expect(svg.querySelector(`[data-testid="territory-flag-${neutral!.id}"]`)).toBeNull();
   });
 
+  it("território dominado desenha cerca e o minimapa fica sempre visível", () => {
+    const config = buildBattleConfig({
+      nation: defaultNation,
+      mission: missionById("m-apagao"),
+      deck: startingDeck,
+      commander: commanders[0]!,
+      doctrine: commanders[0]!.doctrine,
+      seed: 19,
+    });
+    const state = createBattle(config);
+    const owned = state.territories[0]!;
+    owned.owner = "blue";
+    const { container } = render(
+      <BattleArena
+        state={state}
+        selectedUnitId={null}
+        onSelectUnit={vi.fn()}
+        onMoveSelected={vi.fn()}
+        onMoveGroup={vi.fn()}
+        operationActive={false}
+        baseLabels={{}}
+        originId={null}
+        destination={null}
+        onPickOrigin={vi.fn()}
+        onPickDestination={vi.fn()}
+      />,
+    );
+    const fence = container.querySelector(`[data-testid="territory-fence-${owned.id}"]`)!;
+    expect(fence).toBeTruthy();
+    expect(fence.querySelectorAll("line").length).toBe(18);
+    // A captura inimiga abre brechas: com 100% de progresso a cerca some por inteiro.
+    owned.progress.red = 100;
+    const { container: breached } = render(
+      <BattleArena
+        state={state}
+        selectedUnitId={null}
+        onSelectUnit={vi.fn()}
+        onMoveSelected={vi.fn()}
+        onMoveGroup={vi.fn()}
+        operationActive={false}
+        baseLabels={{}}
+        originId={null}
+        destination={null}
+        onPickOrigin={vi.fn()}
+        onPickDestination={vi.fn()}
+      />,
+    );
+    const broken = breached.querySelector(`[data-testid="territory-fence-${owned.id}"]`)!;
+    expect(broken.querySelectorAll("line").length).toBe(0);
+    expect(screen.getAllByTestId("battle-minimap").length).toBeGreaterThan(0);
+  });
+
   it("desenha o teatro com câmera em perspectiva alinhada, sem mudar a lógica", () => {
     const config = buildBattleConfig({
       nation: defaultNation,
@@ -568,6 +621,27 @@ describe("interface da batalha", () => {
       // então a mesa projeta mais larga que alta — em qualquer palco.
       expect(wpx).toBeGreaterThan(hpx);
     }
+  });
+
+  it("foco da câmera aproxima no ponto e mantém o mapa visível no minimapa", () => {
+    const w = 1000;
+    const h = 600;
+    const fx = 50;
+    const fy = 20;
+    const cam = cameraFor(w, h, "aerial", { x: fx, y: fy, zoom: 2 });
+    const center = projectPoint(cam, fx, fy);
+    // O ponto focado fica no centro da ÁREA VISÍVEL (abaixo do HUD).
+    expect(center.x).toBeCloseTo(w / 2, 0);
+    expect(center.y).toBeCloseTo(HUD_TOP_INSET + (h - FIELD_BOTTOM_PAD - HUD_TOP_INSET) / 2, 0);
+    // Com zoom 2 os cantos saem do palco: é isso que o minimapa compensa.
+    const corners = [
+      [0, 0],
+      [WORLD_W, 0],
+      [0, WORLD_H],
+      [WORLD_W, WORLD_H],
+    ] as const;
+    const xs = corners.map(([x, y]) => projectPoint(cam, x, y).x);
+    expect(Math.max(...xs) - Math.min(...xs)).toBeGreaterThan(w);
   });
 
   // A janela TÍPICA de desktop (16:9/2:1) é preenchida de fora a fora — sem faixa vazia nas
