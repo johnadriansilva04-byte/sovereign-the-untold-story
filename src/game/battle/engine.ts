@@ -21,7 +21,7 @@ import {
   militaryById,
   unitsPerDeploy,
 } from "./catalog";
-import { chancellorPersona } from "./chancellor";
+import { chancellorPersona, chancellorWeaponById, HERO_GRENADE } from "./chancellor";
 import {
   activeSignature,
   counterMultiplier,
@@ -663,13 +663,84 @@ function spawnChancellor(
     }
   }
   u.hero = true;
+  u.heroWeaponId = "fuzil";
+  u.heroGrenadeCd = 0;
   // O chanceler NÃO avança sozinho: fica onde está até receber ordem explícita.
   u.order = "manter";
   cfg.units.push(u);
   state.heroes[side] = { state: initial, unitId: u.id };
+  equipChancellorWeapon(state, side, u.id, "fuzil");
+  u.readyIn = 0;
   const armed = loadout?.weaponName ? ` com ${loadout.weaponName}` : "";
   pushLog(state, side, "evento", `${u.name} entrou em campo${armed}.`);
   return u;
+}
+
+// ARSENAL DO CHANCELER: troca a arma em campo. Os bônus de equipamento do loadout
+// continuam valendo por cima do perfil — senão trocar de arma apagaria a progressão.
+export function equipChancellorWeapon(
+  state: BattleState,
+  side: Side,
+  unitId: string,
+  weaponId: string,
+): boolean {
+  const cfg = side === "blue" ? state.blue : state.red;
+  const u = cfg.units.find((x) => x.id === unitId && x.alive && x.hero);
+  if (!u) return false;
+  const profile = chancellorWeaponById(weaponId);
+  const mods = cfg.hero?.mods;
+  u.heroWeaponId = profile.id;
+  u.dmg = Math.max(1, Math.round((profile.dmg + (mods?.dmg ?? 0)) * 10) / 10);
+  u.range = Math.max(1, Math.round((profile.range + (mods?.range ?? 0)) * 100) / 100);
+  u.cooldown = Math.max(0.2, Math.round((profile.cooldown + (mods?.cooldown ?? 0)) * 100) / 100);
+  u.weapon = {
+    ...profile.weapon,
+    ...(mods?.projectileSpeed
+      ? { projectileSpeed: profile.weapon.projectileSpeed + mods.projectileSpeed }
+      : {}),
+  };
+  // Trocar de arma não é um clique grátis: o chanceler perde o instante de mira.
+  u.readyIn = Math.max(u.readyIn, 0.35);
+  return true;
+}
+
+// GRANADA DE MÃO: dano em área com alcance curto e recarga longa. A ação é do jogador
+// (clique no mapa) e da IA (quando encontra um aglomerado). O dano é real no motor.
+export function throwHeroGrenade(
+  state: BattleState,
+  side: Side,
+  unitId: string,
+  x: number,
+  y: number,
+): ActionResult {
+  if (!state.running) return { ok: false, error: "A partida terminou." };
+  const cfg = side === "blue" ? state.blue : state.red;
+  const hero = cfg.units.find((u) => u.id === unitId && u.alive && u.hero);
+  if (!hero) return { ok: false, error: "Chanceler fora de campo." };
+  if ((hero.heroGrenadeCd ?? 0) > 0) {
+    return { ok: false, error: `Granada recarregando (${Math.ceil(hero.heroGrenadeCd!)}s).` };
+  }
+  if (dist(hero.x, hero.y, x, y) > HERO_GRENADE.range) {
+    return { ok: false, error: "Alvo fora do alcance da granada." };
+  }
+  hero.heroGrenadeCd = HERO_GRENADE.cooldown;
+  hero.aim = Math.atan2(y - hero.y, x - hero.x);
+  addEffect(state, "explosion", x, y, HERO_GRENADE.radius);
+  addEffect(state, "smoke", x, y, HERO_GRENADE.radius * 0.9);
+  const foes = side === "blue" ? state.red : state.blue;
+  for (const e of foes.units) {
+    if (!e.alive) continue;
+    if (dist(e.x, e.y, x, y) > HERO_GRENADE.radius + e.radius) continue;
+    damageUnit(state, e, HERO_GRENADE.damage, hero, hero.dmgVs);
+    e.suppressed = Math.max(e.suppressed ?? 0, 1.2);
+  }
+  for (const s of state.structures) {
+    if (!s.alive || s.side === side) continue;
+    if (dist(s.x, s.y, x, y) > HERO_GRENADE.radius + s.radius) continue;
+    damageStructure(state, s, HERO_GRENADE.damage * 0.7, hero);
+  }
+  pushLog(state, side, "evento", `${hero.name} lança uma granada.`);
+  return { ok: true };
 }
 
 // Cria os chanceleres conforme o cenário: LIVRE (em campo desde o início) ou PRESO
@@ -783,6 +854,9 @@ function resolveChancellorOutcome(state: BattleState): boolean {
   if (!state.running) return true;
   if (state.config.heroDecisive !== true) return false;
   const mode = state.config.chancellorMode ?? "defender";
+  // Janela de resistência: o chanceler pode cair cedo, mas a guerra não termina no
+  // primeiro minuto. Isso dá tempo para o jogador reagir e evita partidas de 30 s.
+  if (mode === "defender" && state.t < (state.config.heroGraceSeconds ?? 0)) return false;
   if (mode === "capturar") {
     if (heroOutOfAction(state, "red")) {
       finish(state, "vitoria", "Chanceler adversário neutralizado — a guerra está vencida.");
@@ -986,7 +1060,7 @@ function makeSide(side: Side, cfg: SideConfig, config: BattleConfig): SideState 
   // controlado pela IA (vermelho) começa com mais/menos Sov conforme o degrau. Com o
   // recurso finito, isto muda o quão rápido o inimigo pode escalar a ofensiva.
   const diffMult = side === "red" ? (config.aiDifficulty?.commandMult ?? 1) : 1;
-  const startSov = Math.max(20, Math.round(SOV_START * diffMult));
+  const startSov = Math.max(20, Math.round((cfg.startSov ?? SOV_START) * diffMult));
   return {
     side,
     ...(cfg.hero ? { hero: cfg.hero } : {}),
@@ -2823,6 +2897,7 @@ function updateUnit(state: BattleState, u: BattleUnit, dt: number): void {
   if (u.revealed > 0) u.revealed = Math.max(0, u.revealed - dt);
   if (u.jammed > 0) u.jammed = Math.max(0, u.jammed - dt);
   if (u.readyIn > 0) u.readyIn = Math.max(0, u.readyIn - dt);
+  if ((u.heroGrenadeCd ?? 0) > 0) u.heroGrenadeCd = Math.max(0, (u.heroGrenadeCd ?? 0) - dt);
   if (u.recoil > 0) u.recoil = Math.max(0, u.recoil - dt * 4);
   if ((u.markTimer ?? 0) > 0) u.markTimer = Math.max(0, (u.markTimer ?? 0) - dt);
   if ((u.suppressed ?? 0) > 0) u.suppressed = Math.max(0, (u.suppressed ?? 0) - dt);
@@ -5577,6 +5652,13 @@ export function applyAction(state: BattleState, action: BattleAction): ActionRes
     u.driveX = action.dx;
     u.driveY = action.dy;
     return { ok: true };
+  }
+  if (action.type === "arma-chanceler") {
+    const ok = equipChancellorWeapon(state, action.side, action.unitId, action.weaponId);
+    return ok ? { ok: true } : { ok: false, error: "Chanceler fora de campo." };
+  }
+  if (action.type === "granada-chanceler") {
+    return throwHeroGrenade(state, action.side, action.unitId, action.x, action.y);
   }
   if (action.type === "capturar") {
     const cfg = action.side === "blue" ? state.blue : state.red;

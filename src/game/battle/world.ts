@@ -255,11 +255,15 @@ export function cameraFor(
   h: number,
   view: CameraView = "table",
   focus?: CameraFocus,
+  clampFocus = true,
 ): Camera {
   const orient = orientationFor(w, h);
   // Giro no plano: uma leve diagonal (mundo X desce para a direita) dá profundidade à mesa,
   // com a base aliada na ponta ESQUERDA e a inimiga na DIREITA. Mesmo valor em qualquer tela.
-  const rotateDeg = orient === "portrait" ? ROTATE_DEG_PORTRAIT : ROTATE_DEG;
+  // A vista aérea é reta: sem giro e sem inclinação. O macro vira um retângulo
+  // legível de cima, em vez de um losango torto no meio do palco.
+  const rotateDeg =
+    view === "aerial" ? 0 : orient === "portrait" ? ROTATE_DEG_PORTRAIT : ROTATE_DEG;
   // A inclinação NÃO é fixa: é resolvida para a projeção do campo casar com a razão do
   // palco, o que elimina as faixas laterais em telas largas (e as faixas de topo/base em
   // telas altas) SEM aumentar o zoom — o território representado é o mesmo. A "vista
@@ -279,8 +283,10 @@ export function cameraFor(
   // FOCO: o ponto do mundo que fica no centro do palco. Sem foco, o centro do mapa;
   // com zoom > 1 (seguir o chanceler / clique no minimapa), a câmera aproxima.
   const zoom = Math.max(1, Math.min(4.5, focus?.zoom ?? 1));
-  const fx = focus?.x ?? WORLD_W / 2;
-  const fy = focus?.y ?? WORLD_H / 2;
+  const rawFx = focus?.x ?? WORLD_W / 2;
+  const rawFy = focus?.y ?? WORLD_H / 2;
+  let fx = rawFx;
+  let fy = rawFy;
   // Escala-base unitária: a matriz afim mapeia o campo centrado no FOCO.
   // `s` é resolvido depois, medindo a projeção REAL (inclinação inclusa).
   const affine = (s: number) => ({
@@ -316,7 +322,18 @@ export function cameraFor(
   // Encaixe com folga MÍNIMA: a mesa cobre a área visível de fora a fora, sem cortar os
   // cantos. A folga é pequena de propósito — é o que elimina as faixas laterais.
   const fit = Math.min(w / bw, visH / bh) * 0.995;
-  return build(fit * zoom);
+  const scale = fit * zoom;
+  // ENQUADRAMENTO: com zoom, o foco não pode sair do mundo — senão sobra uma faixa
+  // preta enorme acima/abaixo da cidade. O centro desliza até a borda e o terreno
+  // continua cobrindo a tela toda.
+  const viewW = w / scale;
+  const viewH = visH / scale;
+  const clamp = (v: number, min: number, max: number) => Math.max(min, Math.min(max, v));
+  if (clampFocus) {
+    fx = viewW >= WORLD_W ? WORLD_W / 2 : clamp(rawFx, viewW / 2, WORLD_W - viewW / 2);
+    fy = viewH >= WORLD_H ? WORLD_H / 2 : clamp(rawFy, viewH / 2, WORLD_H - viewH / 2);
+  }
+  return build(scale);
 }
 
 /**
@@ -393,8 +410,9 @@ export function worldToScreen(
   wy: number,
   w: number,
   h: number,
+  view: CameraView = "table",
 ): { x: number; y: number } {
-  return worldToStage(cameraFor(w, h), wx, wy);
+  return worldToStage(cameraFor(w, h, view), wx, wy);
 }
 
 /** Compatibilidade: pixel de tela relativo ao palco `w`×`h` → coordenada do mundo. */
@@ -403,8 +421,9 @@ export function screenToWorld(
   py: number,
   w: number,
   h: number,
+  view: CameraView = "table",
 ): { x: number; y: number } {
-  return stageToWorld(cameraFor(w, h), px, py);
+  return stageToWorld(cameraFor(w, h, view), px, py);
 }
 
 /**

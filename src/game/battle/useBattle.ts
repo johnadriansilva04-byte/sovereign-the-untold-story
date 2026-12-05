@@ -8,10 +8,13 @@ import {
   computeResult,
   createBattle,
   deploy,
+  equipChancellorWeapon,
+  throwHeroGrenade,
   deployBatch,
   effectiveCost,
   pushCommanderLog,
   stepBattle,
+  type ActionResult,
   type DeployBatchResult,
   type DeployRequest,
 } from "@/game/battle/engine";
@@ -21,6 +24,7 @@ import type {
   BattleResult,
   BattleState,
   Card,
+  ChancellorWeaponId,
   DeployTarget,
   Order,
   Side,
@@ -67,6 +71,10 @@ export interface UseBattle {
   capture: (sel: { groupId?: string; unitId?: string }, targetUnitId: string) => boolean;
   /** Vetor de comando em tempo real do chanceler (setas/analógico); (0,0) solta. */
   driveUnit: (unitId: string, dx: number, dy: number) => boolean;
+  /** Troca a arma do chanceler (fuzil/escopeta/precisão). */
+  setHeroWeapon: (unitId: string, weaponId: ChancellorWeaponId) => boolean;
+  /** Lança a granada do chanceler num ponto do mapa; devolve erro se fora de alcance/recarga. */
+  throwHeroGrenade: (unitId: string, x: number, y: number) => ActionResult;
   restart: () => void;
   cardMeta: (cardId: string) => Card;
   costOf: (cardId: string) => number;
@@ -348,6 +356,24 @@ export function useBattle(
     [local],
   );
 
+  const setHeroWeapon = useCallback(
+    (unitId: string, weaponId: ChancellorWeaponId) => {
+      const ok = equipChancellorWeapon(stateRef.current, local, unitId, weaponId);
+      if (ok) forceRender();
+      return ok;
+    },
+    [local],
+  );
+
+  const throwGrenade = useCallback(
+    (unitId: string, x: number, y: number) => {
+      const result = throwHeroGrenade(stateRef.current, local, unitId, x, y);
+      if (result.ok) forceRender();
+      return result;
+    },
+    [local],
+  );
+
   const restart = useCallback(() => {
     stateRef.current = createBattle(config);
     llmFailedRef.current = false;
@@ -385,6 +411,8 @@ export function useBattle(
     moveGroup,
     capture,
     driveUnit,
+    setHeroWeapon,
+    throwHeroGrenade: throwGrenade,
     restart,
     cardMeta,
     costOf,

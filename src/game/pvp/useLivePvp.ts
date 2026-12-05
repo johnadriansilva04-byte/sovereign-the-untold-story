@@ -15,6 +15,7 @@ import type {
   BattleResult,
   BattleState,
   Card,
+  ChancellorWeaponId,
   DeployTarget,
   Order,
   Side,
@@ -22,7 +23,7 @@ import type {
 } from "@/game/battle/types";
 import { cardById } from "@/game/battle/catalog";
 import { applyAction, effectiveCost } from "@/game/battle/engine";
-import type { DeployBatchResult, DeployRequest } from "@/game/battle/engine";
+import type { ActionResult, DeployBatchResult, DeployRequest } from "@/game/battle/engine";
 import type { UseBattle } from "@/game/battle/useBattle";
 import { buildLiveConfig, sideForSeat, type LiveRoster, type Seat } from "./live";
 import { LiveMatch } from "./match";
@@ -69,6 +70,8 @@ export interface UseLivePvp {
   moveGroup: (groupId: string, x: number, y: number, target?: DeployTarget) => boolean;
   capture: (sel: { groupId?: string; unitId?: string }, targetUnitId: string) => boolean;
   driveUnit: (unitId: string, dx: number, dy: number) => boolean;
+  setHeroWeapon: (unitId: string, weaponId: ChancellorWeaponId) => boolean;
+  throwHeroGrenade: (unitId: string, x: number, y: number) => ActionResult;
   costOf: (cardId: string) => number;
   /** Fonte plugável para a `BattleView` compartilhada (mesma API da batalha local). */
   useBattle: () => UseBattle;
@@ -312,6 +315,36 @@ export function useLivePvp(opts: UseLivePvpOptions): UseLivePvp {
     [localSide],
   );
 
+  const setHeroWeapon = useCallback(
+    (unitId: string, weaponId: ChancellorWeaponId) => {
+      const m = matchRef.current;
+      if (!m) return false;
+      const action: BattleAction = { type: "arma-chanceler", side: localSide, unitId, weaponId };
+      const ok = applyAction(m.sim.state, action).ok;
+      if (ok) {
+        m.dispatch(action);
+        force((n) => (n + 1) % 1_000_000);
+      }
+      return ok;
+    },
+    [localSide],
+  );
+
+  const throwHeroGrenade = useCallback(
+    (unitId: string, x: number, y: number): ActionResult => {
+      const m = matchRef.current;
+      if (!m) return { ok: false, error: "Partida não iniciada." };
+      const action: BattleAction = { type: "granada-chanceler", side: localSide, unitId, x, y };
+      const result = applyAction(m.sim.state, action);
+      if (result.ok) {
+        m.dispatch(action);
+        force((n) => (n + 1) % 1_000_000);
+      }
+      return result;
+    },
+    [localSide],
+  );
+
   const costOf = useCallback(
     (cardId: string) => {
       const m = matchRef.current;
@@ -346,6 +379,8 @@ export function useLivePvp(opts: UseLivePvpOptions): UseLivePvp {
     moveGroup,
     capture,
     driveUnit,
+    setHeroWeapon,
+    throwHeroGrenade,
     restart: () => {},
     cardMeta: (cardId: string): Card => cardById(cardId),
     costOf,
@@ -369,6 +404,8 @@ export function useLivePvp(opts: UseLivePvpOptions): UseLivePvp {
     moveGroup,
     capture,
     driveUnit,
+    setHeroWeapon,
+    throwHeroGrenade,
     costOf,
     useBattle: useBattleAdapter,
   };

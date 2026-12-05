@@ -515,6 +515,16 @@ describe("motor de batalha — cartas, energia e ritmo", () => {
 });
 
 describe("motor de batalha — IA autônoma", () => {
+  it("IA joga mais de uma carta no mesmo ciclo", () => {
+    const state = createBattle(testConfig({ duration: 200 }));
+    state.t = 10;
+    state.red.command = 1000;
+    const readyBefore = state.red.deck.hand.filter((h) => h.ready).length;
+    aiTickSide(state, "red", 0.1);
+    const readyAfter = state.red.deck.hand.filter((h) => h.ready).length;
+    expect(readyBefore - readyAfter).toBeGreaterThan(1);
+  });
+
   it("IA joga dentro das regras e expande território", () => {
     const state = createBattle(testConfig({ duration: 200 }));
     configureAi(state, "blue", defaultAiWeights);
@@ -982,12 +992,33 @@ describe("motor de batalha — chanceler, prisão e escolta", () => {
     base.heroSetup = [{ side: "blue", status: "livre", x: 34, y: 46 }];
     base.chancellorMode = "defender";
     base.heroDecisive = true;
+    base.heroGraceSeconds = 0;
     const state = createBattle(base);
     const blueHero = state.blue.units.find((u) => u.hero)!;
     blueHero.hp = 1;
     state.red.command = 999;
     state.red.deck.hand[0] = { cardId: "sup-aereo", ready: true };
     deploy(state, "red", "sup-aereo", blueHero.x, blueHero.y);
+    expect(state.running).toBe(false);
+    expect(state.outcome).toBe("derrota");
+  });
+
+  it("janela de resistência: a queda do chanceler não encerra a partida antes do prazo", () => {
+    const base = testConfig({ duration: 300 });
+    base.heroSetup = [{ side: "blue", status: "livre", x: 34, y: 46 }];
+    base.chancellorMode = "defender";
+    base.heroDecisive = true;
+    base.heroGraceSeconds = 60;
+    const state = createBattle(base);
+    const blueHero = state.blue.units.find((u) => u.hero)!;
+    blueHero.hp = 1;
+    state.red.command = 999;
+    state.red.deck.hand[0] = { cardId: "sup-aereo", ready: true };
+    deploy(state, "red", "sup-aereo", blueHero.x, blueHero.y);
+    expect(state.running).toBe(true);
+    expect(state.heroes.blue.state).toBe("morto");
+    state.t = 61;
+    stepBattle(state, 0.1);
     expect(state.running).toBe(false);
     expect(state.outcome).toBe("derrota");
   });

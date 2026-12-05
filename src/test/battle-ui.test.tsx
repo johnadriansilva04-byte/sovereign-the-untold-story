@@ -26,6 +26,10 @@ import { createProfile } from "@/game/progress/profile";
 // A batalha usa requestAnimationFrame; em jsdom ele existe, mas controlamos o tempo
 // para o teste ser determinístico e não depender do relógio real.
 describe("interface da batalha", () => {
+  const openDeck = () => fireEvent.click(screen.getByRole("button", { name: /^Baralho/ }));
+  const openCommands = () => fireEvent.click(screen.getByRole("button", { name: /^Comandos/ }));
+  const openHud = () => fireEvent.click(screen.getByRole("button", { name: /^HUD$/ }));
+
   it("renderiza a preparação com missões, cartas, comandantes e doutrinas", () => {
     render(<BattlePrep profile={createProfile()} onStart={vi.fn()} />);
     expect(screen.getByText("Preparação para a batalha")).toBeInTheDocument();
@@ -63,6 +67,26 @@ describe("interface da batalha", () => {
     }
   });
 
+  it("campo limpo: baralho e comandos só aparecem quando o jogador abre", () => {
+    render(
+      <ProfileProvider>
+        <BattleScreen />
+      </ProfileProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /Iniciar operação/ }));
+
+    expect(screen.getByRole("button", { name: /^Baralho/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Comandos/ })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Fuzileiros/ })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Toque no mapa para enviar/)).not.toBeInTheDocument();
+
+    openDeck();
+    expect(screen.getByRole("button", { name: /Fuzileiros/ })).toBeInTheDocument();
+
+    openCommands();
+    expect(screen.getByTestId("command-mode-tropas")).toBeInTheDocument();
+  });
+
   it("monta a partida viva sem erro e mostra HUD, cartas e comandante adversário", () => {
     render(
       <ProfileProvider>
@@ -71,6 +95,7 @@ describe("interface da batalha", () => {
     );
     // avança da preparação para a batalha
     fireEvent.click(screen.getByRole("button", { name: /Iniciar operação/ }));
+    openHud();
 
     expect(screen.getByText("Sov")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Pausar" })).toBeInTheDocument();
@@ -88,8 +113,10 @@ describe("interface da batalha", () => {
       </ProfileProvider>,
     );
     fireEvent.click(screen.getByRole("button", { name: /Iniciar operação/ }));
+    openDeck();
     const card = screen.getByRole("button", { name: /Fuzileiros/ });
     fireEvent.click(card);
+    openCommands();
     // 1 clique = +1 unidade; a origem já vem na base principal e o envio é automático
     // ao tocar no mapa (não há botão de confirmação).
     expect(screen.getByText(/Toque no mapa para enviar/)).toBeInTheDocument();
@@ -107,6 +134,7 @@ describe("interface da batalha", () => {
       </ProfileProvider>,
     );
     fireEvent.click(screen.getByRole("button", { name: /Iniciar operação/ }));
+    openDeck();
 
     const svg = document.querySelector("svg[viewBox]")!;
     fireEvent.click(screen.getByRole("button", { name: /Fuzileiros/ }));
@@ -116,6 +144,7 @@ describe("interface da batalha", () => {
     // a operação é limpa após o envio automático
     expect(screen.queryByText(/Toque no mapa para enviar/)).not.toBeInTheDocument();
     // o registro tático confirma o desdobramento (fica no relatório, aberto sob demanda)
+    openHud();
     fireEvent.click(screen.getByRole("button", { name: /Relatório/ }));
     expect(screen.getByText(/Brasil envia Fuzileiros/)).toBeInTheDocument();
   });
@@ -133,10 +162,10 @@ describe("interface da batalha", () => {
         return {
           left: 0,
           top: 0,
-          width: 1000,
-          height: 460,
-          right: 1000,
-          bottom: 460,
+          width: 960,
+          height: 540,
+          right: 960,
+          bottom: 540,
           x: 0,
           y: 0,
           toJSON: () => ({}),
@@ -150,7 +179,7 @@ describe("interface da batalha", () => {
   // do MUNDO nos testes, projetamos esse ponto no pixel de tela correspondente
   // usando a mesma matemática do componente (palco stub 1000×460).
   const worldToClient = (wx: number, wy: number) => {
-    const s = worldToScreen(wx, wy, 1000, 460);
+    const s = worldToScreen(wx, wy, 960, 540, "aerial");
     return { clientX: s.x, clientY: s.y };
   };
 
@@ -162,6 +191,7 @@ describe("interface da batalha", () => {
       </ProfileProvider>,
     );
     fireEvent.click(screen.getByRole("button", { name: /Iniciar operação/ }));
+    openDeck();
     fireEvent.click(screen.getByRole("button", { name: /Fuzileiros/ }));
 
     const svg = document.querySelector("svg[viewBox]")!;
@@ -172,6 +202,7 @@ describe("interface da batalha", () => {
       new MouseEvent("pointerdown", { ...worldToClient(40, WORLD_H / 2), bubbles: true }),
     );
 
+    openHud();
     fireEvent.click(screen.getByRole("button", { name: /Relatório/ }));
     expect(screen.getByText(/Brasil envia Fuzileiros/)).toBeInTheDocument();
   });
@@ -184,6 +215,7 @@ describe("interface da batalha", () => {
       </ProfileProvider>,
     );
     fireEvent.click(screen.getByRole("button", { name: /Iniciar operação/ }));
+    openDeck();
     fireEvent.click(screen.getByRole("button", { name: /Fuzileiros/ }));
 
     const svg = document.querySelector("svg[viewBox]")!;
@@ -193,6 +225,7 @@ describe("interface da batalha", () => {
       new MouseEvent("pointerdown", { ...worldToClient(90, WORLD_H / 2), bubbles: true }),
     );
 
+    openHud();
     fireEvent.click(screen.getByRole("button", { name: /Relatório/ }));
     expect(screen.getByText(/Brasil envia Fuzileiros/)).toBeInTheDocument();
   });
@@ -205,10 +238,11 @@ describe("interface da batalha", () => {
       </ProfileProvider>,
     );
     fireEvent.click(screen.getByRole("button", { name: /Iniciar operação/ }));
-
+    openDeck();
     const svg = document.querySelector("svg[viewBox]")!;
     // envia uma unidade (nasce na base azul, no canto noroeste) — o clique no mapa já envia
-    fireEvent.click(screen.getByRole("button", { name: /Fuzileiros/ }));
+    const fuz = screen.getByRole("button", { name: /Fuzileiros/ }) as HTMLButtonElement;
+    fireEvent.click(fuz);
     fireEvent(
       svg,
       new MouseEvent("pointerdown", {
@@ -224,7 +258,7 @@ describe("interface da batalha", () => {
       new MouseEvent("pointerdown", { ...worldToClient(spreadX(12), deepenY(9)), bubbles: true }),
     );
 
-    // a faixa compacta da unidade selecionada aparece no dock (sem cobrir o teatro)
+    openCommands();
     expect(screen.getByTestId("selected-unit")).toBeInTheDocument();
     // e o teatro continua visível: a faixa NÃO é um painel sobreposto à arena
     expect(document.querySelector("svg[viewBox]")).toBeInTheDocument();
@@ -238,10 +272,13 @@ describe("interface da batalha", () => {
       </ProfileProvider>,
     );
     fireEvent.click(screen.getByRole("button", { name: /Iniciar operação/ }));
+    openDeck();
 
     const svg = document.querySelector("svg[viewBox]")!;
     // Fuzileiros é um PELOTÃO (vários soldados no mesmo grupo): o lançamento vira "Tropa A".
-    fireEvent.click(screen.getByRole("button", { name: /Fuzileiros/ }));
+    const fuz = screen.getByRole("button", { name: /Fuzileiros/ }) as HTMLButtonElement;
+    fireEvent.click(fuz);
+    openCommands();
     fireEvent(
       svg,
       new MouseEvent("pointerdown", {
@@ -256,6 +293,7 @@ describe("interface da batalha", () => {
 
     // A tropa é identificada pelo nome do pelotão (não só pela unidade avulsa): o jogador
     // vê que a ordem vale para o esquadrão inteiro.
+    openCommands();
     expect(screen.getAllByText(/Tropa A/).length).toBeGreaterThan(0);
   });
 
@@ -287,6 +325,7 @@ describe("interface da batalha", () => {
     // Z = primeira carta equipada (Fuzileiros); 1 = base principal
     fireEvent.keyDown(window, { key: "z" });
     fireEvent.keyDown(window, { key: "1" });
+    openCommands();
     expect(screen.getByText(/Toque no mapa para enviar/)).toBeInTheDocument();
 
     // ENTER também confirma (envia para o destino já apontado) — mas aqui o clique
@@ -297,6 +336,7 @@ describe("interface da batalha", () => {
     );
     fireEvent.keyDown(window, { key: "Enter" });
 
+    openHud();
     fireEvent.click(screen.getByRole("button", { name: /Relatório/ }));
     expect(screen.getByText(/Brasil envia Fuzileiros/)).toBeInTheDocument();
   });
@@ -309,10 +349,12 @@ describe("interface da batalha", () => {
       </ProfileProvider>,
     );
     fireEvent.click(screen.getByRole("button", { name: /Iniciar operação/ }));
+    openDeck();
     const svg = document.querySelector("svg[viewBox]")!;
 
     // envia a força aliada (nasce na base azul, no canto noroeste) — clique no mapa já envia
-    fireEvent.click(screen.getByRole("button", { name: /Fuzileiros/ }));
+    const fuz = screen.getByRole("button", { name: /Fuzileiros/ }) as HTMLButtonElement;
+    fireEvent.click(fuz);
     fireEvent(
       svg,
       new MouseEvent("pointerdown", {
@@ -325,6 +367,7 @@ describe("interface da batalha", () => {
       svg,
       new MouseEvent("pointerdown", { ...worldToClient(spreadX(12), deepenY(9)), bubbles: true }),
     );
+    openCommands();
     expect(screen.getByTestId("selected-unit")).toBeInTheDocument();
 
     // clique no teatro distante: o motor recebe a ordem de movimento/ataque
@@ -335,6 +378,7 @@ describe("interface da batalha", () => {
         bubbles: true,
       }),
     );
+    openHud();
     fireEvent.click(screen.getByRole("button", { name: /Relatório/ }));
     expect(screen.getByText(/reposiciona/i)).toBeInTheDocument();
   });
@@ -352,6 +396,11 @@ describe("interface da batalha", () => {
     state.red.command = 999;
     state.red.deck.hand[0] = { cardId: "inf-fuzileiros", ready: true };
     deploy(state, "red", "inf-fuzileiros", 50, WORLD_H / 2, { x: 50, y: WORLD_H / 2 });
+    const redUnit = state.red.units.find((u) => u.alive && u.cardId === "inf-fuzileiros");
+    if (redUnit) {
+      redUnit.x = 60;
+      redUnit.y = WORLD_H / 2;
+    }
     const { container } = render(
       <BattleArena
         state={state}
@@ -640,8 +689,8 @@ describe("interface da batalha", () => {
       [50, 10],
       [92, 40],
     ] as const) {
-      const s = worldToScreen(wx, wy, 1000, 460);
-      const back = screenToWorld(s.x, s.y, 1000, 460);
+      const s = worldToScreen(wx, wy, 960, 540, "aerial");
+      const back = screenToWorld(s.x, s.y, 960, 540, "aerial");
       expect(back.x).toBeCloseTo(wx, 6);
       expect(back.y).toBeCloseTo(wy, 6);
     }
@@ -701,8 +750,8 @@ describe("interface da batalha", () => {
   it("foco da câmera aproxima no ponto e mantém o mapa visível no minimapa", () => {
     const w = 1000;
     const h = 600;
-    const fx = 50;
-    const fy = 20;
+    const fx = WORLD_W / 2;
+    const fy = WORLD_H / 2;
     const cam = cameraFor(w, h, "aerial", { x: fx, y: fy, zoom: 2 });
     const center = projectPoint(cam, fx, fy);
     // O ponto focado fica no centro da ÁREA VISÍVEL (abaixo do HUD).

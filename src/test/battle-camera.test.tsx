@@ -6,10 +6,11 @@ import { BattleScreen } from "@/components/battle/BattleScreen";
 import { commanders, startingDeck } from "@/game/battle/catalog";
 import { createBattle } from "@/game/battle/engine";
 import { buildBattleConfig, defaultNation, missionById } from "@/game/battle/missions";
+import { WORLD_W } from "@/game/battle/world";
 import { ProfileProvider } from "@/game/progress/store";
 
 describe("câmera de comando", () => {
-  it("LENTE isola o chanceler e TEATRO devolve o mapa inteiro", () => {
+  it("MICRO aproxima a cidade e MACRO devolve o mapa inteiro", () => {
     const config = buildBattleConfig({
       nation: defaultNation,
       mission: missionById("m-apagao"),
@@ -37,6 +38,14 @@ describe("câmera de comando", () => {
       x: hero.x - 8,
       y: hero.y + 2,
     });
+    state.blue.units.push({
+      ...hero,
+      id: "u-teste-distante",
+      hero: false,
+      groupId: "g-teste-distante",
+      x: hero.x + 80,
+      y: hero.y + 30,
+    });
 
     render(
       <BattleArena
@@ -58,15 +67,60 @@ describe("câmera de comando", () => {
     const macroUnits = stage.querySelectorAll("[data-unit]").length;
     expect(macroUnits).toBeGreaterThan(1);
 
-    fireEvent.click(screen.getByTestId("camera-lente"));
-    expect(stage.querySelectorAll("[data-unit]")).toHaveLength(1);
+    fireEvent.click(screen.getByTestId("camera-micro"));
+    expect(stage.querySelectorAll("[data-unit]").length).toBeLessThan(macroUnits);
     expect(stage.querySelector('[data-hero="true"]')).toBeTruthy();
 
-    fireEvent.click(screen.getByTestId("camera-teatro"));
+    fireEvent.click(screen.getByTestId("camera-macro"));
     expect(stage.querySelectorAll("[data-unit]").length).toBe(macroUnits);
   });
 
-  it("TEATRO mostra força e composição do setor; LENTE esconde os rótulos", () => {
+  it("o terço inimigo começa em névoa e revela quando uma força aliada avança", () => {
+    const config = buildBattleConfig({
+      nation: defaultNation,
+      mission: missionById("m-apagao"),
+      deck: startingDeck,
+      commander: commanders[0]!,
+      doctrine: commanders[0]!.doctrine,
+      seed: 41,
+    });
+    const state = createBattle(config);
+    const hero = state.blue.units.find((u) => u.hero)!;
+    state.blue.units.push({
+      ...hero,
+      id: "u-teste-batedor",
+      hero: false,
+      groupId: "g-teste-batedor",
+      x: hero.x + 8,
+      y: hero.y,
+    });
+    const arena = () => (
+      <BattleArena
+        state={state}
+        selectedUnitId={null}
+        onSelectUnit={vi.fn()}
+        onMoveSelected={vi.fn()}
+        onMoveGroup={vi.fn()}
+        operationActive={false}
+        baseLabels={{}}
+        originId={null}
+        destination={null}
+        onPickOrigin={vi.fn()}
+        onPickDestination={vi.fn()}
+      />
+    );
+    const { rerender } = render(arena());
+    expect(screen.getByTestId("sector-zones")).toBeInTheDocument();
+    expect(screen.getByTestId("enemy-fog")).toBeInTheDocument();
+    expect(screen.getByTestId("battle-stage").querySelector('[data-side="red"]')).toBeNull();
+
+    const scout = state.blue.units.find((u) => !u.hero)!;
+    scout.x = (WORLD_W * 2) / 3 + 2;
+    rerender(arena());
+    expect(screen.queryByTestId("enemy-fog")).toBeNull();
+  });
+
+  it("MACRO mostra força e composição do setor; MICRO esconde os rótulos", () => {
     const config = buildBattleConfig({
       nation: defaultNation,
       mission: missionById("m-apagao"),
@@ -106,7 +160,7 @@ describe("câmera de comando", () => {
       </ProfileProvider>,
     );
     fireEvent.click(screen.getByRole("button", { name: /Iniciar operação/ }));
-    fireEvent.click(screen.getByTestId("camera-lente"));
+    fireEvent.click(screen.getByTestId("camera-micro"));
     expect(
       screen.getByTestId("battle-stage").querySelector('[data-testid^="territory-macro-"]'),
     ).toBeNull();

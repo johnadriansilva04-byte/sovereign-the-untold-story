@@ -19,6 +19,8 @@ import {
   deploy,
   dist,
   effectiveCost,
+  equipChancellorWeapon,
+  throwHeroGrenade,
   isVisibleTo,
   issueOrder,
   MAX_UNITS_PER_SIDE,
@@ -28,6 +30,7 @@ import {
   setProduction,
   startCapture,
 } from "./engine";
+import { HERO_GRENADE } from "./chancellor";
 import { HOME_POINT, WORLD_X_MAX, WORLD_X_MIN, WORLD_Y_MAX, WORLD_Y_MIN } from "./world";
 import type {
   BattleState,
@@ -106,6 +109,8 @@ interface AiMemory {
   lastEconomyAt: number;
   /** Última leitura de HP da base — uma queda denuncia fogo mesmo sem contato visual. */
   baseHpSeen?: number;
+  /** Última troca de arma do chanceler — evita oscilar entre perfis no limite de distância. */
+  lastHeroWeaponAt: number;
 }
 
 // Estado interno por batalha: cada lado tem o seu.
@@ -129,6 +134,7 @@ function memFor(state: BattleState, side: Side): AiMemory {
         lastCaptureAt: -999,
         lastBaseDefenseAt: -999,
         lastEconomyAt: -999,
+        lastHeroWeaponAt: -999,
       },
       red: {
         cooldown: 0,
@@ -139,6 +145,7 @@ function memFor(state: BattleState, side: Side): AiMemory {
         lastCaptureAt: -999,
         lastBaseDefenseAt: -999,
         lastEconomyAt: -999,
+        lastHeroWeaponAt: -999,
       },
     };
     memory.set(state, both);
@@ -224,6 +231,7 @@ function stepAi(
   // pouco atrás dela para não ser abatido à toa. Se ele está FUGINDO (recém-resgatado),
   // a IA destaca tropa para escoltá-lo de volta ao território controlado.
   moveChancellor(state, side, mem);
+  aiChancellorAbilities(state, side, mem);
   escortRetreatingHero(state, side);
   defendBaseTick(state, side, mem);
   recalibrateIntent(state, side, mem);
@@ -506,6 +514,44 @@ function moveChancellor(state: BattleState, side: Side, mem: AiMemory): void {
   repositionHero(state, hero, clampToWorld(goal));
 }
 
+// ARSENAL DA IA: o chanceler adversário também é uma peça de decisão. Ele troca de
+// arma conforme a distância do alvo visível e lança a granada quando encontra um
+// aglomerado. Usa as MESMAS funções e recargas do jogador — sem trapaça.
+function aiChancellorAbilities(state: BattleState, side: Side, mem: AiMemory): void {
+  const st = state.heroes[side];
+  if (st.state === "morto" || st.state === "preso" || st.state === "fugindo" || !st.unitId) return;
+  const hero = sideState(state, side).units.find((u) => u.id === st.unitId && u.alive && u.hero);
+  if (!hero) return;
+  const foes = sideState(state, other(side)).units.filter(
+    (u) => u.alive && !u.captive && isVisibleTo(state, u, side),
+  );
+  if (foes.length === 0) return;
+  let nearest: BattleUnit | null = null;
+  let nearestD = Infinity;
+  for (const e of foes) {
+    const d = dist(hero.x, hero.y, e.x, e.y);
+    if (d < nearestD) {
+      nearestD = d;
+      nearest = e;
+    }
+  }
+  if (nearest) {
+    const ideal = nearestD <= 5 ? "escopeta" : nearestD >= 10 ? "precisao" : "fuzil";
+    if (hero.heroWeaponId !== ideal && state.t - mem.lastHeroWeaponAt > 3) {
+      equipChancellorWeapon(state, side, hero.id, ideal);
+      mem.lastHeroWeaponAt = state.t;
+    }
+  }
+  if ((hero.heroGrenadeCd ?? 0) > 0) return;
+  let best: { x: number; y: number; count: number } | null = null;
+  for (const e of foes) {
+    if (dist(hero.x, hero.y, e.x, e.y) > HERO_GRENADE.range) continue;
+    const count = foes.filter((o) => dist(o.x, o.y, e.x, e.y) <= HERO_GRENADE.radius).length;
+    if (count >= 2 && (!best || count > best.count)) best = { x: e.x, y: e.y, count };
+  }
+  if (best) throwHeroGrenade(state, side, hero.id, best.x, best.y);
+}
+
 // Posto recuado do chanceler: atrás da própria base, afastado do centro do campo NA
 // DIAGONAL (base noroeste ↔ base sudeste). Ele observa a batalha sem entrar no alcance
 // das armas de longo alcance.
@@ -713,10 +759,10 @@ function planTurn(state: BattleState, side: Side, weights: AiWeights): AiPlan {
     }
   }
 
-  const wantsCombo =
-    !reinforce &&
-    weights.coord * (cfg.commandMax - cfg.command < cfg.commandMax * 0.35 ? 1 : 0.4) > 0.5 &&
-    (defensive ? read.enemyCats.infantaria + read.enemyCats.blindado >= 2 : true);
+  // A IA não joga uma carta por vez: no mesmo ciclo ela combina a melhor resposta com
+  // uma segunda carta que ainda caiba na reserva. O `coord` modula a frequência, mas
+  // não bloqueia o combo quando há Sov sobrando.
+  const wantsCombo = !reinforce && weights.coord > 0 && scored.length > 1;
   if (wantsCombo && scored.length > 1) {
     const second = scored.find((s) => s.id !== best.id && s.score > 0.5);
     if (second) {
@@ -1510,11 +1556,11 @@ function placement(
         };
       // Frentes de CHANCELER: a força larga o objetivo genérico e vai ao ponto exato
       // (prisão, chanceler móvel, cerco de extração).
+      // DEFENDER: o ponto da intenção já é o local a cobrir — ponto de controle
+      // ameaçado ou a Base Principal em raid (mesmo destino, mesma regra).
       case "hunt":
       case "guard":
       case "extract":
-      // DEFENDER: o ponto da intenção já é o local a cobrir — ponto de controle
-      // ameaçado ou a Base Principal em raid (mesmo destino, mesma regra).
       case "defend":
         return clampToWorld({ x: strategy.point.x, y: strategy.point.y });
       // EXPANDIR: quem conquista território é o ENGENHEIRO (a carta de construção).

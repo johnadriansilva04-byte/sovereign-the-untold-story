@@ -1504,6 +1504,7 @@ export function buildBattleConfig(opts: BuildBattleOptions): BattleConfig {
   config.heroSetup = heroSetupFor(opts.mission, arena);
   config.chancellorMode = chancellorModeFor(opts.mission);
   config.heroDecisive = true;
+  config.heroGraceSeconds = 60;
   if (opts.mission.operational !== undefined) config.operationalTarget = opts.mission.operational;
   if (opts.aiDifficulty !== undefined) config.aiDifficulty = opts.aiDifficulty;
   if (opts.prizeCardId) config.prizeCardId = opts.prizeCardId;

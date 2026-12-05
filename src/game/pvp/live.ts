@@ -164,6 +164,8 @@ export interface LiveSideInput {
   name: string;
   flag: string;
   cardLevels?: Record<string, number>;
+  /** Bônus permanentes que o jogador construiu na campanha (força inicial/economia). */
+  legacy?: { startSovBonus: number; economyBonus: number };
   /** Chanceler do jogador: rosto, nome e estilo aparecem no campo para os dois lados. */
   hero?: ChancellorLoadout;
 }
@@ -179,6 +181,8 @@ export interface LiveRoster {
   doctrine: Doctrine;
   name: string;
   flag: string;
+  cardLevels?: Record<string, number>;
+  legacy?: { startSovBonus: number; economyBonus: number };
   hero?: ChancellorLoadout;
 }
 
@@ -191,8 +195,7 @@ export interface LiveConfigInput {
 }
 
 function sideConfig(input: LiveSideInput) {
-  // Economia IGUAL para os dois lados: sem isso o azul herdaria os bônus de "jogador"
-  // da campanha e o PvP nasceria desbalanceado.
+  // Base econômica IGUAL; o legado de cada jogador entra como bônus limitado.
   const cfg = {
     countryId: input.commanderId,
     countryName: input.name,
@@ -202,7 +205,8 @@ function sideConfig(input: LiveSideInput) {
     deck: input.deck.slice(0, 8),
     commandMax: commandCapacity(defaultNation),
     regen: regenRate(defaultNation),
-    economyBonus: economyBonus(defaultNation),
+    startSov: 500 + (input.legacy?.startSovBonus ?? 0),
+    economyBonus: economyBonus(defaultNation) + (input.legacy?.economyBonus ?? 0),
   };
   return {
     ...cfg,

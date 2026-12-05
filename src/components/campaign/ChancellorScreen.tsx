@@ -207,54 +207,56 @@ export function ChancellorScreen({
                   </div>
                 </div>
 
-                <div className="border-t border-border/60 pt-2">
-                  <div className="flex items-baseline justify-between gap-2">
-                    <span className="font-mono text-[9px] uppercase tracking-[0.2em] text-muted-foreground">
-                      Estilo de comando
-                    </span>
-                    <span className="font-mono text-[9px] uppercase tracking-wider text-primary/80">
-                      muda os atributos em campo
-                    </span>
-                  </div>
-                  <div className="mt-1.5 grid gap-1.5 sm:grid-cols-2 xl:grid-cols-3">
-                    {CHANCELLOR_TRAITS.map((t) => {
-                      const active = draft.traitId === t.id;
-                      return (
-                        <button
-                          key={t.id}
-                          onClick={() =>
-                            setDraft({
-                              ...draft,
-                              traitId: t.id,
-                              bio: t.id === draft.traitId ? draft.bio : t.bio,
-                            })
-                          }
-                          className={cn(
-                            "border p-2 text-left transition",
-                            active
-                              ? "border-primary bg-primary/10"
-                              : "border-border hover:border-primary/60",
-                          )}
-                        >
-                          <span className="flex items-center justify-between gap-2">
-                            <span className="font-display text-xs font-bold uppercase leading-none">
-                              {t.name}
+                {mode === "create" && (
+                  <div className="border-t border-border/60 pt-2">
+                    <div className="flex items-baseline justify-between gap-2">
+                      <span className="font-mono text-[9px] uppercase tracking-[0.2em] text-muted-foreground">
+                        Estilo de comando
+                      </span>
+                      <span className="font-mono text-[9px] uppercase tracking-wider text-primary/80">
+                        muda os atributos em campo
+                      </span>
+                    </div>
+                    <div className="mt-1.5 grid gap-1.5 sm:grid-cols-2 xl:grid-cols-3">
+                      {CHANCELLOR_TRAITS.map((t) => {
+                        const active = draft.traitId === t.id;
+                        return (
+                          <button
+                            key={t.id}
+                            onClick={() =>
+                              setDraft({
+                                ...draft,
+                                traitId: t.id,
+                                bio: t.id === draft.traitId ? draft.bio : t.bio,
+                              })
+                            }
+                            className={cn(
+                              "border p-2 text-left transition",
+                              active
+                                ? "border-primary bg-primary/10"
+                                : "border-border hover:border-primary/60",
+                            )}
+                          >
+                            <span className="flex items-center justify-between gap-2">
+                              <span className="font-display text-xs font-bold uppercase leading-none">
+                                {t.name}
+                              </span>
+                              <span
+                                className={cn("h-1.5 w-1.5", active ? "bg-primary" : "bg-border")}
+                              />
                             </span>
-                            <span
-                              className={cn("h-1.5 w-1.5", active ? "bg-primary" : "bg-border")}
-                            />
-                          </span>
-                          <span className="mt-1 block font-mono text-[9px] uppercase leading-snug text-fact">
-                            {describeMods(t.mods).join(" · ")}
-                          </span>
-                        </button>
-                      );
-                    })}
+                            <span className="mt-1 block font-mono text-[9px] uppercase leading-snug text-fact">
+                              {describeMods(t.mods).join(" · ")}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <p className="mt-1.5 line-clamp-2 text-[11px] leading-snug text-muted-foreground">
+                      {trait.bio}
+                    </p>
                   </div>
-                  <p className="mt-1.5 line-clamp-2 text-[11px] leading-snug text-muted-foreground">
-                    {trait.bio}
-                  </p>
-                </div>
+                )}
 
                 <div className="mt-auto flex flex-wrap items-center gap-2 border-t border-border/60 pt-2">
                   <button

@@ -14,11 +14,13 @@ import { ForceReadiness } from "@/components/battle/ForceReadiness";
 import { arenaByTerrain, cardById, commanders } from "@/game/battle/catalog";
 import type { BattleResult, TerrainKind } from "@/game/battle/types";
 import {
+  cardLevelsForDeck,
   chancellorLoadoutFor,
   effectiveDeck,
   ownedCardIds,
   type ProfileState,
 } from "@/game/progress/profile";
+import { campaignLegacy } from "@/game/progress/legacy";
 import { useProfile } from "@/game/progress/store";
 import { isSupabaseConfigured } from "@/lib/supabase";
 import {
@@ -154,6 +156,7 @@ function OnlineMenu({
   const localOnly = !isSupabaseConfigured;
 
   const chancellor = useMemo(() => chancellorLoadoutFor(profile), [profile]);
+  const legacy = useMemo(() => campaignLegacy(profile), [profile]);
   const commander = commanders[0]!;
 
   // Escalação que vai para a sala. Cada cliente anuncia a sua e os dois montam a MESMA
@@ -165,9 +168,14 @@ function OnlineMenu({
       doctrine: commander.doctrine,
       name: chancellor.name || "Comandante",
       flag: "🇧🇷",
+      cardLevels: cardLevelsForDeck(profile),
+      legacy: {
+        startSovBonus: legacy.startSovBonus,
+        economyBonus: legacy.economyBonus,
+      },
       hero: chancellor,
     }),
-    [chancellor, commander, deck],
+    [chancellor, commander, deck, legacy, profile],
   );
 
   const toggleCard = (id: string) =>
@@ -249,6 +257,9 @@ function OnlineMenu({
               <p className="mt-1 font-mono text-[9px] text-muted-foreground">
                 {chancellor.gearIds.length} peça(s)
                 {chancellor.weaponName ? ` · ${chancellor.weaponName}` : ""}
+              </p>
+              <p className="font-mono text-[9px] uppercase tracking-wider text-primary">
+                Legado {legacy.rank.name} · +{legacy.startSovBonus} Sov
               </p>
               <button
                 onClick={() => setPickerOpen((v) => !v)}

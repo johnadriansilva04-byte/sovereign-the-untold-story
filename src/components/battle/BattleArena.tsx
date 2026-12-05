@@ -17,6 +17,7 @@ import {
   setProduction,
 } from "@/game/battle/engine";
 import { formatForce, territoryForce, unitForce } from "@/game/battle/force";
+import { City3DView } from "./City3DView";
 import { polygonPath, voronoiRegions, type Polygon } from "@/game/battle/regions";
 
 import {
@@ -42,6 +43,7 @@ import {
 import type {
   BattleState,
   BattleUnit,
+  ChancellorWeaponId,
   ControlPoint,
   DeployTarget,
   EffectZone,
@@ -55,8 +57,12 @@ import type {
   WaterBand,
 } from "@/game/battle/types";
 
-type CameraMode = "lente" | "teatro";
-const MICRO_ZOOM = 4.2;
+type CameraMode = "macro" | "micro";
+const MICRO_ZOOM = 2.4;
+const MICRO_RADIUS = 54;
+/** Terço inimigo do teatro: no início ele é névoa de guerra. Só é revelado quando
+ *  uma força aliada cruza a linha ou toma um território do outro lado. */
+const ENEMY_ZONE_X = (WORLD_W * 2) / 3;
 
 interface Props {
   state: BattleState;
@@ -85,6 +91,13 @@ interface Props {
   onCancelOperation?: () => void;
   /** Arrastar uma carta do dock e soltar no mapa envia uma unidade para o ponto. */
   onDropCard?: (cardId: string, x: number, y: number, target?: DeployTarget) => void;
+  /** Granada do chanceler armada: o próximo toque no mapa é o alvo. */
+  grenadeMode?: boolean;
+  /** Alcance da granada, em unidades de mundo (desenha o anel de mira). */
+  grenadeRange?: number;
+  onGrenadeTarget?: (x: number, y: number) => void;
+  /** Vetor de controle direto do chanceler no modo 3D (joystick/teclado). */
+  onDriveHero?: (dx: number, dy: number) => void;
 }
 
 // Cores de EQUIPE na cor CHEIA: usadas nas zonas do terreno, no anel de seleção e na
@@ -95,7 +108,7 @@ const ENEMY = "var(--enemy)";
 
 // Folga do chão além do campo: com a mesa inclinada, as beiradas entram na tela e o chão
 // precisa cobrir até o canto, senão aparece o fundo do teatro por baixo.
-const GROUND_PAD = 60;
+const GROUND_PAD = 240;
 
 // Chão PINTADO: mapas top-down do Battle Drones (Apache-2.0) por baixo do terreno
 // vetorial. A geometria de jogo (regiões, rotas, obstáculos) continua mandando; a arte
@@ -727,17 +740,21 @@ function TerrainDetailGlyph({
 function BattleMinimap({
   state,
   focus,
+  hiddenSide,
   onFocus,
 }: {
   state: BattleState;
   focus: CameraFocus | null;
+  hiddenSide?: Side | null;
   onFocus: (x: number, y: number) => void;
 }) {
   const W = 168;
   const H = Math.round((W * WORLD_H) / WORLD_W);
   const sx = (x: number) => (x / WORLD_W) * W;
   const sy = (y: number) => (y / WORLD_H) * H;
-  const units = [...state.blue.units, ...state.red.units].filter((u) => u.alive);
+  const units = [...state.blue.units, ...state.red.units].filter(
+    (u) => u.alive && (!hiddenSide || u.side !== hiddenSide || u.x < ENEMY_ZONE_X),
+  );
   const hero = units.find((u) => u.hero);
   const zoom = focus?.zoom ?? 1;
   const vw = (WORLD_W / zoom) * (W / WORLD_W);
@@ -774,7 +791,7 @@ function BattleMinimap({
         />
       ))}
       {state.structures.map((s) =>
-        s.alive ? (
+        s.alive && (!hiddenSide || s.side !== hiddenSide || s.x < ENEMY_ZONE_X) ? (
           <rect
             key={s.id}
             x={sx(s.x) - 1.6}
@@ -803,6 +820,17 @@ function BattleMinimap({
           fill="none"
           stroke="var(--primary)"
           strokeWidth={1.2}
+        />
+      )}
+      {hiddenSide && (
+        <rect
+          x={hiddenSide === "red" ? sx(ENEMY_ZONE_X) : 0}
+          y={0}
+          width={W / 3}
+          height={H}
+          fill="oklch(0.02 0.01 80 / 0.82)"
+          stroke="oklch(1 0 0 / 0.12)"
+          strokeWidth="0.6"
         />
       )}
       {zoom > 1 && (
@@ -836,6 +864,10 @@ export function BattleArena({
   view = "table",
   onCancelOperation,
   onDropCard,
+  grenadeMode = false,
+  grenadeRange = 18,
+  onGrenadeTarget,
+  onDriveHero,
 }: Props) {
   const svgRef = useRef<SVGSVGElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
@@ -845,15 +877,14 @@ export function BattleArena({
   const foe: Side = localSide === "blue" ? "red" : "blue";
   const allyUnits = state[ally].units;
   const foeUnits = state[foe].units;
-  // CÂMERA DE COMANDO: dois modos principais. TEATRO abre o mapa inteiro para mandar
-  // tropas e ler a força de cada setor; LENTE desce no chanceler e mostra só ele em
-  // close-up. `cameraFocus` também serve ao clique no minimapa, mas não vira um terceiro
-  // modo: o botão TEATRO sempre volta ao mapa inteiro.
-  const [cameraMode, setCameraMode] = useState<CameraMode>("teatro");
+  // CÂMERA DE COMANDO: MACRO abre o mapa inteiro (a leitura estratégica); MICRO
+  // desce na cidade/região onde o chanceler está, sem lente de retrato. O minimapa
+  // continua como atalho de navegação dentro do MACRO.
+  const [cameraMode, setCameraMode] = useState<CameraMode>("macro");
   const [cameraFocus, setCameraFocus] = useState<CameraFocus | null>(null);
   const heroUnit = allyUnits.find((u) => u.alive && u.hero);
   useEffect(() => {
-    if (cameraMode !== "lente") return;
+    if (cameraMode !== "micro") return;
     let raf = 0;
     let last = 0;
     const tick = (now: number) => {
@@ -863,7 +894,7 @@ export function BattleArena({
         if (hero) setCameraFocus({ x: hero.x, y: hero.y, zoom: MICRO_ZOOM });
         else {
           setCameraFocus(null);
-          setCameraMode("teatro");
+          setCameraMode("macro");
         }
       }
       raf = requestAnimationFrame(tick);
@@ -872,7 +903,7 @@ export function BattleArena({
     return () => cancelAnimationFrame(raf);
   }, [cameraMode, state, ally]);
   const chooseCameraMode = (mode: CameraMode) => {
-    if (mode === "lente") {
+    if (mode === "micro") {
       const hero = state[ally].units.find((u) => u.alive && u.hero);
       if (!hero) return;
       onCancelOperation?.();
@@ -883,6 +914,15 @@ export function BattleArena({
     }
     setCameraMode(mode);
   };
+  useEffect(() => {
+    if (!grenadeMode) return;
+    // Mirar granada no micro é atirar no escuro: armar abre o MACRO na hora.
+    if (cameraMode === "micro") {
+      setCameraMode("macro");
+      setCameraFocus(null);
+    }
+  }, [grenadeMode, cameraMode]);
+
   // Tamanho de layout do palco: alimenta a câmera (encaixe uniforme + giro em retrato).
   const [stageSize, setStageSize] = useState<{ w: number; h: number } | null>(null);
   // TROPA SELECIONADA (grupo). O jogador clica numa unidade e toda a tropa do MESMO
@@ -914,7 +954,16 @@ export function BattleArena({
   // Sem medida (SSR/jsdom) cai num palco padrão 16:9 — o mesmo encaixe do navegador.
   const stageW = stageSize?.w ?? 960;
   const stageH = stageSize?.h ?? 540;
-  const cam: Camera = cameraFor(stageW, stageH, view, cameraFocus ?? undefined);
+  // MICRO é a visão do chanceler: câmera inclinada (mesa 3D) presa ao herói. MACRO é o
+  // mapa inteiro de cima, sem achatamento, para ler o teatro completo.
+  const arenaView: CameraView = cameraMode === "micro" ? "table" : view;
+  const cam: Camera = cameraFor(
+    stageW,
+    stageH,
+    arenaView,
+    cameraFocus ?? undefined,
+    cameraMode !== "micro",
+  );
   const arena = state.config.arena;
   const ground = GROUND_BY_TERRAIN[arena.terrain] ?? DEFAULT_GROUND;
   // REGIÕES TERRITORIAIS: cada ponto de expansão vira uma ÁREA COMPLETA (polígono de
@@ -942,13 +991,25 @@ export function BattleArena({
     const rect = stageRect();
     if (!rect || rect.width === 0 || rect.height === 0) return null;
     // A medida real do palco pode diferir da última observada; usa a atual para a câmera.
-    const live = cameraFor(rect.width, rect.height, view, cameraFocus ?? undefined);
+    const live = cameraFor(
+      rect.width,
+      rect.height,
+      arenaView,
+      cameraFocus ?? undefined,
+      cameraMode !== "micro",
+    );
     return stageToWorld(live, clientX - rect.left, clientY - rect.top);
   };
 
   const handlePointer = (e: ReactPointerEvent<SVGSVGElement>) => {
     const coords = toArenaCoords(e.clientX, e.clientY);
     if (!coords) return;
+    // GRANADA ARMADA: o toque é o alvo. Vem antes de qualquer seleção para o jogador
+    // não mover a tropa sem querer enquanto mira.
+    if (grenadeMode && onGrenadeTarget) {
+      onGrenadeTarget(coords.x, coords.y);
+      return;
+    }
     // OPERAÇÃO DE ENVIO em curso: enquanto não há origem, o toque numa base aliada a
     // define; depois disso todo toque no mapa é o DESTINO da tropa. Trocar de origem é
     // pelo painel numerado (ou teclas 1-6), não por um toque acidental no mapa.
@@ -1050,7 +1111,16 @@ export function BattleArena({
     const rect = stageRect();
     if (rect && rect.width > 0 && rect.height > 0) {
       unitsPerPixel =
-        1 / cameraScale(cameraFor(rect.width, rect.height, view, cameraFocus ?? undefined));
+        1 /
+        cameraScale(
+          cameraFor(
+            rect.width,
+            rect.height,
+            arenaView,
+            cameraFocus ?? undefined,
+            cameraMode !== "micro",
+          ),
+        );
     }
     const tolerance = Math.max(14 * unitsPerPixel, 3.2);
     let best: { id: string; d: number } | null = null;
@@ -1106,16 +1176,29 @@ export function BattleArena({
 
   const clearGhost = () => setGhost(null);
 
-  const units = useMemo(
-    () => [...state.blue.units, ...state.red.units],
-    [state.blue.units, state.red.units],
-  );
-  const micro = cameraMode === "lente";
-  // No close-up só o chanceler aparece: os demais glifos saem do palco para a lente
-  // não virar um amontoado de silhuetas. A batalha continua rodando no motor.
-  const visibleUnits = micro ? units.filter((u) => u.alive && u.hero && u.side === ally) : units;
-  const visibleAllyUnits = micro ? visibleUnits : allyUnits;
-  const visibleFoeUnits = micro ? [] : foeUnits;
+  // As listas do motor são mutáveis (push em combate); copiar a cada render evita
+  // congelar a leitura macro numa versão antiga do exército.
+  const units = [...state.blue.units, ...state.red.units];
+  const micro = cameraMode === "micro";
+  const microCenter = heroUnit ?? (cameraFocus ? { x: cameraFocus.x, y: cameraFocus.y } : null);
+  // NÉVOA DE GUERRA: o terço inimigo começa fora do mapa tático. A base e as tropas
+  // vermelhas só entram na leitura quando uma força azul cruza a linha ou toma um
+  // território do outro lado. O motor continua simulando tudo.
+  const scouted =
+    allyUnits.some((u) => u.alive && !u.hero && u.x >= ENEMY_ZONE_X) ||
+    state.territories.some((t) => t.owner === ally && t.x >= ENEMY_ZONE_X);
+  const fog = !scouted;
+  const visibleUnits = units.filter((u) => {
+    if (micro) {
+      if (!u.alive) return false;
+      if (!microCenter) return false;
+      if (Math.hypot(u.x - microCenter.x, u.y - microCenter.y) > MICRO_RADIUS) return false;
+    }
+    if (fog && u.side === foe && u.x >= ENEMY_ZONE_X) return false;
+    return true;
+  });
+  const visibleAllyUnits = visibleUnits.filter((u) => u.side === ally);
+  const visibleFoeUnits = visibleUnits.filter((u) => u.side === foe);
   const selected = units.find((u) => u.id === selectedUnitId) ?? null;
 
   // MOVIMENTO SUAVE: o motor anda em passos de 100 ms (10 Hz), o que fazia a tropa
@@ -1535,14 +1618,17 @@ export function BattleArena({
           câmera expõe (o fundo do campo recua e deixa a mesa à vista). */}
       <div
         aria-hidden
-        className={cn(
-          "pointer-events-none absolute inset-0",
-          view === "aerial"
-            ? "bg-[radial-gradient(ellipse_at_50%_50%,oklch(0.17_0.02_80),oklch(0.07_0.01_80))]"
-            : "bg-[radial-gradient(ellipse_at_50%_120%,oklch(0.19_0.02_120),oklch(0.1_0.01_120))]",
-        )}
+        className="pointer-events-none absolute inset-0 bg-cover bg-center"
+        style={
+          groundArt
+            ? {
+                backgroundImage: `url(${groundArt.src})`,
+                filter: "brightness(0.42) saturate(0.82)",
+              }
+            : { backgroundColor: ground.base }
+        }
       />
-      {view === "aerial" && (
+      {arenaView === "aerial" && (
         // MESA DE PLANEJAMENTO: a vista de cima deixa faixas laterais; a malha fina e o
         // brilho de mesa fazem delas parte do cenário, não um vazio preto.
         <div
@@ -1550,25 +1636,23 @@ export function BattleArena({
           className="pointer-events-none absolute inset-0 bg-[linear-gradient(to_right,oklch(0.72_0.02_80_/_0.07)_1px,transparent_1px),linear-gradient(to_bottom,oklch(0.72_0.02_80_/_0.07)_1px,transparent_1px)] bg-[size:56px_56px] [mask-image:radial-gradient(ellipse_at_center,black,transparent_78%)]"
         />
       )}
-      {micro && (
+      {micro && !heroUnit && (
         <>
-          {/* LENTE: vinheta cinematográfica fecha as beiradas e puxa o olho para o
-              chanceler. É só apresentação; não altera a simulação. */}
+          {/* MICRO: recorte da cidade atual. Sem vinheta de "lente": o campo continua
+              legível e o jogador vê as ruas, as tropas e as construções do setor. */}
           <div
             aria-hidden
-            className="pointer-events-none absolute inset-0 z-20 bg-[radial-gradient(ellipse_at_center,transparent_34%,oklch(0.03_0.01_80_/_0.58)_100%)]"
+            className="pointer-events-none absolute inset-0 z-20 border border-primary/15"
           />
-          {heroUnit && (
-            <div className="pointer-events-none absolute left-3 top-32 z-30 border-l border-primary/60 pl-2">
-              <p className="font-mono text-[8px] uppercase tracking-[0.26em] text-primary">
-                Lente · Chanceler
-              </p>
-              <p className="font-display text-lg leading-tight text-foreground">{heroUnit.name}</p>
-              <p className="font-mono text-[9px] uppercase tracking-wider text-muted-foreground">
-                Força {formatForce(unitForce(heroUnit))}
-              </p>
-            </div>
-          )}
+          <div className="pointer-events-none absolute left-3 top-32 z-30 border-l border-primary/60 pl-2">
+            <p className="font-mono text-[8px] uppercase tracking-[0.26em] text-primary">
+              Micro · Cidade atual · 3D
+            </p>
+            <p className="font-display text-lg leading-tight text-foreground">Setor em disputa</p>
+            <p className="font-mono text-[9px] uppercase tracking-wider text-muted-foreground">
+              Sem chanceler em campo
+            </p>
+          </div>
         </>
       )}
       <div
@@ -1586,7 +1670,7 @@ export function BattleArena({
           shapeRendering="geometricPrecision"
           className={cn(
             "h-full w-full touch-none select-none",
-            operationActive ? "cursor-crosshair" : "cursor-default",
+            operationActive || grenadeMode ? "cursor-crosshair" : "cursor-default",
           )}
           style={{
             transform: cameraMatrix3d(cam, stageW, stageH),
@@ -1690,6 +1774,15 @@ export function BattleArena({
               <ellipse cx="17" cy="16" rx="5" ry="3.4" fill="oklch(0 0 0 / 0.04)" />
               <ellipse cx="12" cy="21" rx="3.6" ry="2.4" fill="oklch(1 0 0 / 0.03)" />
             </pattern>
+            <pattern
+              id="fogHatch"
+              width="6"
+              height="6"
+              patternUnits="userSpaceOnUse"
+              patternTransform="rotate(35)"
+            >
+              <line x1="0" y1="0" x2="0" y2="6" stroke="oklch(1 0 0 / 0.09)" strokeWidth="0.7" />
+            </pattern>
           </defs>
 
           {/* O campo inteiro é desenhado em coordenadas do mundo. A câmera (afim +
@@ -1708,6 +1801,62 @@ export function BattleArena({
               opacity="0.9"
             />
             {groundLayer}
+
+            {/* TRÊS SETORES: a metade aliada, o corredor neutro e o terço inimigo.
+                No início o terceiro setor é névoa: só campo a dominar e construir. */}
+            <g pointerEvents="none" data-testid="sector-zones">
+              <rect
+                x={0}
+                y={0}
+                width={WORLD_W / 3}
+                height={WORLD_H}
+                fill="var(--ally)"
+                opacity="0.045"
+              />
+              <rect
+                x={WORLD_W / 3}
+                y={0}
+                width={WORLD_W / 3}
+                height={WORLD_H}
+                fill="oklch(0.62 0.02 85)"
+                opacity="0.03"
+              />
+              <line
+                x1={WORLD_W / 3}
+                y1={0}
+                x2={WORLD_W / 3}
+                y2={WORLD_H}
+                stroke="oklch(1 0 0 / 0.16)"
+                strokeWidth="0.35"
+                strokeDasharray="2 1.6"
+              />
+              <line
+                x1={(WORLD_W * 2) / 3}
+                y1={0}
+                x2={(WORLD_W * 2) / 3}
+                y2={WORLD_H}
+                stroke="oklch(1 0 0 / 0.2)"
+                strokeWidth="0.45"
+                strokeDasharray="2 1.2"
+              />
+              {[
+                { x: WORLD_W / 6, label: "SEU SETOR" },
+                { x: WORLD_W / 2, label: "CORREDOR NEUTRO" },
+                { x: (WORLD_W * 5) / 6, label: "SETOR INIMIGO" },
+              ].map((z) => (
+                <text
+                  key={z.label}
+                  transform={uprightText(cam, z.x, 5.5)}
+                  textAnchor="middle"
+                  fill="oklch(0.92 0.01 90 / 0.55)"
+                  fontFamily="var(--font-mono)"
+                  fontSize="3.2"
+                  letterSpacing="0.4"
+                >
+                  {z.label}
+                </text>
+              ))}
+            </g>
 
             {/* REGIÕES TERRITORIAIS: o campo inteiro particionado em áreas completas
                 (um polígono por ponto de expansão). Conquistar pinta a área toda. */}
@@ -1729,9 +1878,11 @@ export function BattleArena({
             ))}
 
             {/* Estruturas */}
-            {state.structures.map((s) => (
-              <StructureGlyph key={s.id} structure={s} cam={cam} showStatus={!micro} />
-            ))}
+            {state.structures
+              .filter((s) => !(fog && s.side === foe && s.x >= ENEMY_ZONE_X))
+              .map((s) => (
+                <StructureGlyph key={s.id} structure={s} cam={cam} showStatus={!micro} />
+              ))}
 
             {/* Zonas de efeito (fumaça, gás, reconhecimento) */}
             {state.zones.map((z) => (
@@ -1787,6 +1938,54 @@ export function BattleArena({
               state.territories.map((t) => (
                 <TerritoryMacroBadge key={`macro-${t.id}`} territory={t} state={state} cam={cam} />
               ))}
+
+            {/* NÉVOA DE GUERRA: cobre o terço inimigo até o reconhecimento. A base
+                adversária não aparece no macro inicial — o jogador vê só o campo que
+                pode dominar e construir. */}
+            {fog && (
+              <g pointerEvents="none" data-testid="enemy-fog">
+                <rect
+                  x={ENEMY_ZONE_X}
+                  y={0}
+                  width={WORLD_W - ENEMY_ZONE_X}
+                  height={WORLD_H}
+                  fill="oklch(0.035 0.01 80 / 0.6)"
+                />
+                <rect
+                  x={ENEMY_ZONE_X}
+                  y={0}
+                  width={WORLD_W - ENEMY_ZONE_X}
+                  height={WORLD_H}
+                  fill="url(#fogHatch)"
+                />
+              </g>
+            )}
+
+            {/* MIRA DA GRANADA: anel de alcance do chanceler + marcação do centro. */}
+            {grenadeMode && heroUnit && (
+              <g pointerEvents="none" data-testid="grenade-range">
+                <circle
+                  cx={heroUnit.x}
+                  cy={heroUnit.y}
+                  r={grenadeRange}
+                  fill="var(--primary)"
+                  fillOpacity={0.05}
+                  stroke="var(--primary)"
+                  strokeWidth="0.35"
+                  strokeDasharray="1.6 1.4"
+                  opacity={0.8}
+                />
+                <circle
+                  cx={heroUnit.x}
+                  cy={heroUnit.y}
+                  r={grenadeRange - 0.4}
+                  fill="none"
+                  stroke="var(--primary)"
+                  strokeWidth="0.12"
+                  opacity={0.35}
+                />
+              </g>
+            )}
 
             {/* Alcance da unidade selecionada */}
             {selected && (
@@ -1850,53 +2049,84 @@ export function BattleArena({
             )}
           </g>
         </svg>
+
+        {cameraMode === "micro" && heroUnit && (
+          <City3DView
+            hero={heroUnit}
+            units={[...allyUnits, ...foeUnits]}
+            cityName={state.config.arena.name}
+            onDrive={(dx, dy) => onDriveHero?.(dx, dy)}
+            onExit={() => chooseCameraMode("macro")}
+          />
+        )}
+
+        {fog &&
+          (() => {
+            const p = projectPoint(cam, ENEMY_ZONE_X + (WORLD_W - ENEMY_ZONE_X) / 2, WORLD_H / 2);
+            return (
+              <div
+                className="pointer-events-none absolute z-10 w-max -translate-x-1/2 -translate-y-1/2 text-center"
+                style={{ left: p.x, top: p.y }}
+              >
+                <div className="whitespace-nowrap font-mono text-[10px] tracking-[0.24em] text-foreground/80">
+                  SETOR INIMIGO
+                </div>
+                <div className="whitespace-nowrap font-mono text-[8px] tracking-[0.16em] text-muted-foreground/70">
+                  NÃO MAPEADO
+                </div>
+                <div className="whitespace-nowrap font-mono text-[8px] tracking-[0.16em] text-muted-foreground/70">
+                  AVANCE PARA REVELAR
+                </div>
+              </div>
+            );
+          })()}
       </div>
 
-      {/* CÂMERA: dois modos principais, grandes e explícitos. LENTE desce no chanceler;
-          TEATRO abre o mapa inteiro com força e composição de cada setor. O minimapa
-          continua como atalho de navegação dentro do TEATRO. */}
+      {/* CÂMERA: MACRO abre o mapa inteiro com força e composição de cada setor; MICRO
+          desce na cidade atual. O minimapa continua como atalho de navegação. */}
       <div className="pointer-events-none absolute right-2 top-32 z-30 flex w-44 flex-col items-end gap-1">
         <div className="pointer-events-auto grid w-full grid-cols-2 overflow-hidden border border-border/80 bg-background/90 shadow-lg backdrop-blur-sm">
           <button
             type="button"
-            onClick={() => chooseCameraMode("lente")}
+            onClick={() => chooseCameraMode("micro")}
             disabled={!heroUnit}
-            aria-pressed={cameraMode === "lente"}
-            data-testid="camera-lente"
-            title={heroUnit ? "Close-up no chanceler" : "Chanceler não está em campo"}
+            aria-pressed={cameraMode === "micro"}
+            data-testid="camera-micro"
+            title={heroUnit ? "Cidade atual" : "Chanceler não está em campo"}
             className={cn(
               "flex flex-col items-center gap-0.5 px-1.5 py-1.5 font-mono uppercase tracking-[0.14em] transition disabled:cursor-not-allowed disabled:opacity-35",
-              cameraMode === "lente"
+              cameraMode === "micro"
                 ? "bg-primary text-primary-foreground"
                 : "text-muted-foreground hover:bg-primary/10 hover:text-primary",
             )}
           >
-            <span className="text-[11px] font-bold">Lente</span>
-            <span className="text-[7px] tracking-[0.12em] opacity-75">Chanceler</span>
+            <span className="text-[11px] font-bold">Micro</span>
+            <span className="text-[7px] tracking-[0.12em] opacity-75">3D</span>
           </button>
           <button
             type="button"
-            onClick={() => chooseCameraMode("teatro")}
-            aria-pressed={cameraMode === "teatro"}
-            data-testid="camera-teatro"
+            onClick={() => chooseCameraMode("macro")}
+            aria-pressed={cameraMode === "macro"}
+            data-testid="camera-macro"
             title="Mapa inteiro com força e composição de cada setor"
             className={cn(
               "flex flex-col items-center gap-0.5 border-l border-border/70 px-1.5 py-1.5 font-mono uppercase tracking-[0.14em] transition",
-              cameraMode === "teatro"
+              cameraMode === "macro"
                 ? "bg-primary text-primary-foreground"
                 : "text-muted-foreground hover:bg-primary/10 hover:text-primary",
             )}
           >
-            <span className="text-[11px] font-bold">Teatro</span>
-            <span className="text-[7px] tracking-[0.12em] opacity-75">Forças</span>
+            <span className="text-[11px] font-bold">Macro</span>
+            <span className="text-[7px] tracking-[0.12em] opacity-75">Mapa</span>
           </button>
         </div>
         <div className="pointer-events-auto hidden w-40 border border-border/70 bg-background/80 p-0.5 backdrop-blur-sm sm:block">
           <BattleMinimap
             state={state}
             focus={cameraFocus}
+            hiddenSide={fog ? foe : null}
             onFocus={(x, y) => {
-              chooseCameraMode("teatro");
+              chooseCameraMode("macro");
               setCameraFocus({ x, y, zoom: 1.8 });
             }}
           />
@@ -2066,7 +2296,7 @@ export function BattleArena({
                           y={s.y - s.radius - 2}
                           textAnchor="middle"
                           dominantBaseline="central"
-                          fontSize="2.6"
+                          fontSize="3"
                           fontFamily="var(--font-mono)"
                           fontWeight="700"
                           fill={chosen ? "var(--primary-foreground)" : ALLY}
@@ -3572,7 +3802,7 @@ function TerritoryGlyph({
               x={lx}
               y={ly}
               textAnchor="middle"
-              fontSize="1.55"
+              fontSize="2.4"
               letterSpacing="0.07em"
               fontFamily="var(--font-mono)"
               fill={owned ? color : "oklch(1 0 0)"}
@@ -3725,7 +3955,7 @@ function ControlPointGlyph({
           x={labelX}
           y={labelY}
           textAnchor="start"
-          fontSize="1.6"
+          fontSize="2.4"
           letterSpacing="0.06em"
           fontFamily="var(--font-mono)"
           fill={neutral ? "oklch(0.9 0.01 90)" : color}
@@ -3744,7 +3974,7 @@ function ControlPointGlyph({
           x={hideLabel ? point.x : labelX}
           y={labelY + 2.2}
           textAnchor={hideLabel ? "middle" : "start"}
-          fontSize="1.5"
+          fontSize="2.1"
           letterSpacing="0.08em"
           fontFamily="var(--font-mono)"
           fill="var(--enemy)"
@@ -3963,7 +4193,7 @@ function UnitGlyph({
       <g
         transform={`translate(${unit.x} ${y + lift}) ${standMatrix(cam, headingDeg)} scale(${scale})`}
       >
-        {unitModel(unit.model, unitBodyColor(unit.side), selected, turretDeg)}
+        {unitModel(unit.model, unitBodyColor(unit.side), selected, turretDeg, unit.heroWeaponId)}
       </g>
       {unit.smoke > 0 && (
         <circle
@@ -4200,6 +4430,7 @@ function unitModel(
   color: string,
   selected: boolean,
   turretDeg = 0,
+  heroWeaponId?: ChancellorWeaponId,
 ): ReactNode {
   const outline = selected ? "var(--primary)" : "oklch(0 0 0 / 0.5)";
   const sw = selected ? 0.5 : 0.28;
@@ -4724,8 +4955,41 @@ function unitModel(
             stroke="none"
           />
           <rect x="0.7" y="-0.15" width="0.28" height="0.3" rx="0.08" fill={dark} stroke="none" />
-          {/* arma curta de cerimônia */}
-          <rect x="0.55" y="-0.66" width="0.92" height="0.18" rx="0.06" fill={dark} stroke="none" />
+          {/* arma atual: o comprimento e a mira contam a troca de arsenal no mapa */}
+          {heroWeaponId === "precisao" ? (
+            <>
+              <rect
+                x="0.55"
+                y="-0.68"
+                width="1.62"
+                height="0.13"
+                rx="0.05"
+                fill={dark}
+                stroke="none"
+              />
+              <rect x="0.86" y="-0.82" width="0.38" height="0.14" rx="0.04" fill={dark} />
+            </>
+          ) : heroWeaponId === "escopeta" ? (
+            <rect
+              x="0.55"
+              y="-0.73"
+              width="1.02"
+              height="0.28"
+              rx="0.07"
+              fill={dark}
+              stroke="none"
+            />
+          ) : (
+            <rect
+              x="0.55"
+              y="-0.66"
+              width="1.2"
+              height="0.18"
+              rx="0.06"
+              fill={dark}
+              stroke="none"
+            />
+          )}
           {/* anel de comando pulsante: o personagem é o centro da batalha */}
           <circle
             cx="0.18"

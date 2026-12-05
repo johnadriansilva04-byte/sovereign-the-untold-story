@@ -22,6 +22,7 @@ import {
   type PvpMode,
   type StakeResult,
 } from "@/game/progress/pvp";
+import { campaignLegacy } from "@/game/progress/legacy";
 import { useProfile } from "@/game/progress/store";
 import { cardById } from "@/game/battle/catalog";
 import { OnlineBattle } from "./OnlineBattle";
@@ -36,6 +37,7 @@ type View =
 export function MultiplayerScreen() {
   const { profile, recordBattle, removeCards } = useProfile();
   const opponents = useMemo(() => localOpponents(profile), [profile]);
+  const legacy = useMemo(() => campaignLegacy(profile), [profile]);
   // Convite (`?sala=CODE`) abre direto a sala online: o link que o anfitrião manda tem
   // de cair na sala, não no lobby.
   const [view, setView] = useState<View>(() =>
@@ -60,7 +62,7 @@ export function MultiplayerScreen() {
       deck,
       accessories: accs,
       commander: commanders[0]!,
-      doctrine: "Operações combinadas",
+      doctrine: legacy.doctrine,
       opponentName: opponent.name,
       opponentFlag: opponent.flag,
       opponentCommander: opponent.commander,
@@ -71,6 +73,7 @@ export function MultiplayerScreen() {
       seed: (Date.now() ^ (mode.length * 7919)) >>> 0,
       cardLevels: cardLevelsForDeck(profile),
       opponentCardLevels: Object.fromEntries(opponent.deck.map((id) => [id, 1])),
+      legacy,
     });
     (config as BattleConfig & { __oppStakes?: string[] }).__oppStakes = opponentStakes;
     setView({ kind: "battle", config });
@@ -270,6 +273,12 @@ export function MultiplayerScreen() {
             <span>
               MODO <b className="text-foreground">{modeDef.name}</b>
             </span>
+            <span>
+              LEGADO <b className="text-primary">{legacy.rank.name}</b>
+            </span>
+            <span>
+              FORÇA <b className="text-foreground">{legacy.initialForce}</b>
+            </span>
           </div>
         </div>
 
@@ -295,6 +304,21 @@ export function MultiplayerScreen() {
               )}
             </button>
           ))}
+        </div>
+
+        {/* O que a campanha deposita no 1v1: cartas, níveis, peças, doutrina e força inicial. */}
+        <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 border border-primary/40 bg-primary/5 px-2.5 py-1.5 font-mono text-[9px] uppercase tracking-wider [@media(max-height:560px)]:mt-1.5">
+          <span className="text-primary">Legado de campanha</span>
+          <span>
+            {legacy.chaptersWon}/{legacy.totalChapters} frentes
+          </span>
+          <span>{legacy.carriedCards.length}/8 cartas</span>
+          <span>{legacy.carriedGear.length} peças</span>
+          <span className="max-w-40 truncate">{legacy.doctrine}</span>
+          <span className="ml-auto text-muted-foreground">
+            Inicial <b className="text-foreground">{legacy.initialForce}</b> · +
+            {legacy.startSovBonus} Sov
+          </span>
         </div>
 
         {/* Adversários — cartões compactos; clicar abre o dossiê sem rolar a página */}

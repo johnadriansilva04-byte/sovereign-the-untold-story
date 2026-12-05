@@ -7,6 +7,14 @@ import { describe, expect, it, vi } from "vitest";
 //  2. "Escolher cartas" (fim do relato) pulava o dilema do próximo capítulo e caía
 //     direto no briefing; ao escolher no dilema o briefing reaparecia — tela duplicada.
 
+vi.mock("@tanstack/react-router", () => ({
+  Link: ({ to, children, ...rest }: { to: string; children: React.ReactNode }) => (
+    <a href={to} {...rest}>
+      {children}
+    </a>
+  ),
+}));
+
 vi.mock("@/components/game/shell", () => ({
   GameShell: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
   pageHead: () => ({}),
@@ -53,11 +61,9 @@ describe("fluxo da campanha", () => {
       </ProfileProvider>,
     );
 
-    // criação do chanceler (primeira entrada na campanha) → overview
-    fireEvent.change(screen.getByPlaceholderText(/Como a tropa vai te chamar/), {
-      target: { value: "Teste" },
-    });
-    fireEvent.click(screen.getByText(/^Assumir o comando$/));
+    // A campanha abre direto na mesa de operações: sem criação de comandante.
+    expect(screen.queryByText(/Quem comanda/)).not.toBeInTheDocument();
+    expect(screen.getByText(/A guerra continua/)).toBeInTheDocument();
 
     // overview → dilema → briefing → batalha → veredito → livro
     fireEvent.click(screen.getByText(/Tomar a decisão|Iniciar operação/));

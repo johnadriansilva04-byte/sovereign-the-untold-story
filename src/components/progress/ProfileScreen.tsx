@@ -1,8 +1,11 @@
+import { Link } from "@tanstack/react-router";
+
 import { cn } from "@/lib/utils";
 import { GameShell, PageTitle, Panel } from "@/components/game/shell";
 import { totalChapters } from "@/game/progress/campaign";
 import { isSupabaseConfigured } from "@/lib/supabase";
 import { totalXpForLevel } from "@/game/progress/profile";
+import { campaignLegacy } from "@/game/progress/legacy";
 import { useProfile } from "@/game/progress/store";
 
 export function ProfileScreen() {
@@ -19,6 +22,7 @@ export function ProfileScreen() {
   } = useProfile();
   const lvl = totalXpForLevel(profile.xp);
   const completed = Object.values(profile.chapters).filter((c) => c.status === "concluido").length;
+  const legacy = campaignLegacy(profile);
 
   return (
     <GameShell>
@@ -55,6 +59,72 @@ export function ProfileScreen() {
               <Stat label="Pesquisa" value={profile.research} />
               <Stat label="Capítulos" value={`${completed}/${totalChapters}`} />
             </div>
+          </Panel>
+
+          <Panel
+            title="Legado de guerra"
+            action={
+              <Link
+                to="/multiplayer"
+                className="font-mono text-[10px] uppercase tracking-wider text-primary hover:underline"
+              >
+                Levar ao 1v1
+              </Link>
+            }
+          >
+            <div className="flex items-end justify-between gap-3">
+              <div>
+                <p className="font-display text-3xl font-black uppercase leading-none">
+                  {legacy.rank.name}
+                </p>
+                <p className="mt-1 font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+                  {legacy.points} pts · {legacy.chaptersWon}/{legacy.totalChapters} frentes ·{" "}
+                  {legacy.campaignWins} vitórias
+                </p>
+              </div>
+              <div className="text-right">
+                <p className="label-mono text-[9px]">Força inicial</p>
+                <p className="font-display text-2xl font-bold text-primary">
+                  {legacy.initialForce}
+                </p>
+                <p className="font-mono text-[9px] text-muted-foreground">
+                  +{legacy.startSovBonus} Sov no 1v1
+                </p>
+              </div>
+            </div>
+            <div className="mt-2 h-1.5 overflow-hidden bg-muted">
+              <div className="h-full bg-primary" style={{ width: `${legacy.rank.progress}%` }} />
+            </div>
+            <p className="mt-2 text-[11px] leading-snug text-muted-foreground">
+              {legacy.rank.motto}
+            </p>
+            <div className="mt-3 grid grid-cols-2 gap-1.5 font-mono text-[9px] uppercase tracking-wider">
+              <span className="border border-border/60 px-2 py-1 text-muted-foreground">
+                {legacy.carriedCards.length}/8 cartas
+              </span>
+              <span className="border border-border/60 px-2 py-1 text-muted-foreground">
+                {legacy.carriedGear.length} peças equipadas
+              </span>
+              <span className="border border-border/60 px-2 py-1 text-muted-foreground">
+                {legacy.doctrine}
+              </span>
+              <span className="border border-border/60 px-2 py-1 text-muted-foreground">
+                {legacy.techs} tecnologias
+              </span>
+            </div>
+            {legacy.honors.length > 0 && (
+              <div className="mt-3 flex flex-wrap gap-1">
+                {legacy.honors.slice(0, 4).map((honor) => (
+                  <span
+                    key={honor.id}
+                    title={honor.detail}
+                    className="border border-primary/40 px-1.5 py-0.5 font-mono text-[9px] uppercase tracking-wider text-primary"
+                  >
+                    {honor.label}
+                  </span>
+                ))}
+              </div>
+            )}
           </Panel>
 
           <Panel title="Sincronização automática">

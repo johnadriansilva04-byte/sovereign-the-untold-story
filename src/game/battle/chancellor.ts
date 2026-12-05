@@ -2,7 +2,7 @@
 // um nome próprio com um tempero claro faz o jogador tratá-lo como personagem — não como
 // mais um ícone. A persona é derivada do país da facção; forças irregulares têm a sua.
 
-import type { BattleState, Side } from "./types";
+import type { BattleState, ChancellorWeaponId, Side, WeaponSpec } from "./types";
 
 export interface ChancellorPersona {
   name: string;
@@ -76,6 +76,95 @@ export interface ChancellorLoadout extends ChancellorIdentity {
   gearIds: string[];
   mods: ChancellorMods;
 }
+
+// ARSENAL DE CAMPO: o chanceler não é um fuzileiro com mais vida. Ele troca de arma
+// conforme a distância do inimigo e tem uma granada de mão com recarga própria. Os
+// perfis abaixo são a fonte única dos números — o motor equipa, a interface lê.
+export interface ChancellorWeapon {
+  id: ChancellorWeaponId;
+  name: string;
+  short: string;
+  role: string;
+  dmg: number;
+  range: number;
+  cooldown: number;
+  weapon: WeaponSpec;
+}
+
+export const CHANCELLOR_WEAPONS: ChancellorWeapon[] = [
+  {
+    id: "fuzil",
+    name: "Fuzil de assalto",
+    short: "FUZ",
+    role: "Equilíbrio entre cadência, alcance e dano. A arma de todos os dias.",
+    dmg: 34,
+    range: 7,
+    cooldown: 0.7,
+    weapon: {
+      kind: "fuzil",
+      projectileSpeed: 130,
+      splash: 0,
+      arc: false,
+      homing: false,
+      muzzle: 1.6,
+      tracer: true,
+      burst: 2,
+      dispersion: 0.8,
+    },
+  },
+  {
+    id: "escopeta",
+    name: "Escopeta de brecha",
+    short: "ESC",
+    role: "Devastadora de perto: abre a linha e derruba quem tenta cercar o chanceler.",
+    dmg: 64,
+    range: 4.2,
+    cooldown: 1.05,
+    weapon: {
+      kind: "fuzil",
+      projectileSpeed: 110,
+      splash: 0,
+      arc: false,
+      homing: false,
+      muzzle: 1.2,
+      tracer: true,
+      burst: 4,
+      dispersion: 3.6,
+    },
+  },
+  {
+    id: "precisao",
+    name: "Rifle de precisão",
+    short: "PRE",
+    role: "Longo alcance e tiro pesado. Paga com cadência lenta e pouca mobilidade de mira.",
+    dmg: 92,
+    range: 12,
+    cooldown: 1.6,
+    weapon: {
+      kind: "fuzil",
+      projectileSpeed: 240,
+      splash: 0,
+      arc: false,
+      homing: false,
+      muzzle: 1.8,
+      tracer: true,
+      burst: 1,
+      dispersion: 0.12,
+    },
+  },
+];
+
+export function chancellorWeaponById(id?: string): ChancellorWeapon {
+  return CHANCELLOR_WEAPONS.find((w) => w.id === id) ?? CHANCELLOR_WEAPONS[0]!;
+}
+
+/** Granada de mão do chanceler: dano em área, recarga longa e alcance curto. */
+export const HERO_GRENADE = {
+  cooldown: 9,
+  range: 18,
+  radius: 5,
+  damage: 85,
+} as const;
 
 export interface ChancellorTrait {
   id: string;

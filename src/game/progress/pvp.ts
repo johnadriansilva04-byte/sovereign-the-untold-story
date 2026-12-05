@@ -7,15 +7,19 @@ import type {
   Arena,
   BattleConfig,
   BattleOutcome,
+  ChancellorMode,
   Commander,
   Doctrine,
+  Side,
   SideConfig,
   TerrainKind,
 } from "@/game/battle/types";
 import type { AiDifficulty } from "@/game/battle/types";
 import { commandCapacity, economyBonus, regenRate, type NationState } from "@/game/battle/missions";
+import { HOME_POINT } from "@/game/battle/world";
 import { difficultyById, modsFromAccessories, type Difficulty } from "./catalog";
-import type { ProfileState } from "./profile";
+import { chancellorLoadoutFor, type ProfileState } from "./profile";
+import { campaignLegacy, type CampaignLegacy } from "./legacy";
 
 export type PvpMode = "equilibrado" | "historico" | "aposta";
 
@@ -78,11 +82,14 @@ export interface BuildPvpOptions {
   seed: number;
   cardLevels?: Record<string, number>;
   opponentCardLevels?: Record<string, number>;
+  /** Legado já calculado (opcional). Sem ele, o builder deriva do perfil. */
+  legacy?: CampaignLegacy;
 }
 
 export function buildPvpConfig(opts: BuildPvpOptions): BattleConfig {
   const arena = cloneArena(arenaByTerrain(opts.terrain));
   const mods = modsFromAccessories(opts.accessories);
+  const legacy = opts.legacy ?? campaignLegacy(opts.profile);
   const blue = sideFromProfile(
     opts.profile.nation,
     opts.deck,
@@ -90,6 +97,8 @@ export function buildPvpConfig(opts: BuildPvpOptions): BattleConfig {
     opts.doctrine,
     mods,
     opts.cardLevels,
+    legacy,
+    chancellorLoadoutFor(opts.profile),
   );
   const red: SideConfig = {
     countryId: "pvp",
@@ -110,6 +119,16 @@ export function buildPvpConfig(opts: BuildPvpOptions): BattleConfig {
     reserveBonus: def.aiReserveBonus,
     isLlm: def.isLlm,
   };
+  // O chanceler do jogador entra no 1v1 com a identidade e as peças da campanha.
+  // A paridade da semente decide de que lado ele nasce, como no PvP online.
+  const mode: ChancellorMode = opts.seed % 2 === 1 ? "capturar" : "defender";
+  const chancellorSide: Side = mode === "defender" ? "blue" : "red";
+  const base = arena.structures.find(
+    (structure) => structure.side === chancellorSide && structure.kind === "base-principal",
+  );
+  const post = base
+    ? { x: base.x, y: base.y }
+    : { x: HOME_POINT[chancellorSide].x, y: HOME_POINT[chancellorSide].y };
   return {
     id: `pvp-${opts.seed}`,
     missionName: `PvP · ${opts.opponentName}`,
@@ -121,6 +140,9 @@ export function buildPvpConfig(opts: BuildPvpOptions): BattleConfig {
     red,
     seed: opts.seed,
     aiDifficulty,
+    heroSetup: [{ side: chancellorSide, status: "livre", x: post.x, y: post.y }],
+    chancellorMode: mode,
+    heroDecisive: true,
   };
 }
 
@@ -131,6 +153,8 @@ function sideFromProfile(
   doctrine: Doctrine,
   mods: ReturnType<typeof modsFromAccessories>,
   cardLevels?: Record<string, number>,
+  legacy?: CampaignLegacy,
+  hero?: SideConfig["hero"],
 ): SideConfig {
   const cfg: SideConfig = {
     countryId: nation.countryId,
@@ -141,10 +165,12 @@ function sideFromProfile(
     deck: deck.slice(0, 8),
     commandMax: commandCapacity(nation) + (mods.commandMax ?? 0),
     regen: regenRate(nation),
-    economyBonus: economyBonus(nation),
+    startSov: 500 + (legacy?.startSovBonus ?? 0),
+    economyBonus: economyBonus(nation) + (legacy?.economyBonus ?? 0),
   };
   if (Object.keys(mods).length) cfg.mods = mods;
   if (cardLevels) cfg.cardLevels = cardLevels;
+  if (hero) cfg.hero = hero;
   return cfg;
 }
 

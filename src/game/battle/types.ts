@@ -72,6 +72,10 @@ export type WeaponKind =
   | "antiaereo" // tiro rápido guiado contra alvos aéreos
   | "drone"; // armamento leve de drone
 
+/** ARSENAL DO CHANCELER: perfis que ele troca em campo. O tipo vive aqui para o
+ *  motor e a interface compartilharem a mesma lista sem import circular. */
+export type ChancellorWeaponId = "fuzil" | "escopeta" | "precisao";
+
 export interface WeaponSpec {
   kind: WeaponKind;
   projectileSpeed: number; // unidades de mundo por segundo
@@ -424,6 +428,11 @@ export interface BattleUnit {
   // CHANCELER: unidade-herói única e insubstituível. Não vem de carta; é protegida e
   // perde a guerra se morrer. Controlada pelo jogador como qualquer outra unidade.
   hero?: boolean;
+  /** ARMA ATUAL do chanceler (fuzil/escopeta/precisão). O motor troca os atributos
+   *  da unidade ao equipar; a interface lê este id para marcar o botão ativo. */
+  heroWeaponId?: ChancellorWeaponId;
+  /** Recarga da granada de mão do chanceler, em segundos. 0 = pronta. */
+  heroGrenadeCd?: number;
   // CONTROLE DIRETO (chanceler): vetor de comando em tempo real, -1..1 por eixo.
   // Enquanto for diferente de zero, o motor move a unidade NESSA direção a cada passo
   // (velocidade própria, com contorno de obstáculo) em vez de seguir a IA — é o
@@ -778,6 +787,8 @@ export interface BattleConfig {
   // "capturar" neutralizar o adversário vence. Sem este campo, a partida usa as regras
   // clássicas (destruir a base principal).
   heroDecisive?: boolean;
+  /** Segundos mínimos antes de a queda do chanceler encerrar a partida. */
+  heroGraceSeconds?: number;
 }
 
 export type ChancellorMode = "defender" | "capturar";
@@ -808,6 +819,9 @@ export interface SideConfig {
   deck: string[]; // 8 cartas
   commandMax: number;
   regen: number;
+  /** Sov inicial do lado. Sem o campo, o motor usa o padrão de 500. O PvP usa este
+   *  valor para materializar a "força inicial" que o jogador construiu na campanha. */
+  startSov?: number;
   // ajustes econômicos vindos da campanha (não permitem "comprar vitória")
   economyBonus: number; // ex.: 0.05 => +5% de regeneração
   // acessórios equipados (bônus de unidade)
@@ -1049,6 +1063,25 @@ export interface DriveAction {
   dy: number;
 }
 
+// ARSENAL DO CHANCELER: troca a arma equipada. A ação é aplicada no motor para o
+// PvP lockstep e para o histórico; os atributos da unidade mudam na hora.
+export interface ChancellorWeaponAction {
+  type: "arma-chanceler";
+  side: Side;
+  unitId: string;
+  weaponId: ChancellorWeaponId;
+}
+
+// GRANADA DO CHANCELER: alvo no mapa. O motor valida alcance e recarga, aplica dano
+// em área e devolve o erro para a interface.
+export interface ChancellorGrenadeAction {
+  type: "granada-chanceler";
+  side: Side;
+  unitId: string;
+  x: number;
+  y: number;
+}
+
 export type BattleAction =
   | DeployAction
   | SupportAction
@@ -1057,4 +1090,6 @@ export type BattleAction =
   | SeparateAction
   | CaptureAction
   | BatchDeployAction
-  | DriveAction;
+  | DriveAction
+  | ChancellorWeaponAction
+  | ChancellorGrenadeAction;
