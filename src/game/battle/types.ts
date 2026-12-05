@@ -80,6 +80,9 @@ export interface WeaponSpec {
   homing: boolean; // persegue o alvo em movimento
   muzzle: number; // deslocamento do ponto de origem do disparo
   tracer?: boolean; // raio instantâneo (fuzil/automática)
+  // RAJADA: quantos traçantes saem no mesmo gatilho. O dano continua no disparo
+  // principal; os extras são o rastro real da rajada (leitura de arma automática).
+  burst?: number;
   // DISPERSÃO: desvio padrão do ponto de impacto, em unidades de mundo a 30 de
   // distância do alvo (cresce linearmente com a distância). 0/undefined usa o
   // padrão do tipo de arma. Armas de precisão (fuzil, ATGM) erram pouco; morteiros
@@ -219,6 +222,17 @@ export interface Obstacle {
   side?: Side; // barricadas pertencem a um lado
 }
 
+/** VILAREJO: território-oficina. Quando o lado o controla, ele produz sozinho a carta
+ *  da sua especialidade (um vilarejo faz fuzileiros, outro faz tanques). A produção
+ *  custa Sov/efetivo como qualquer outra — o vilarejo é uma FÁBRICA no mapa, não um
+ *  gerador infinito. Fica parado enquanto houver inimigo dentro do perímetro. */
+export interface VillageSpec {
+  cardId: string;
+  label: string;
+  buildTime: number; // segundos por peça
+  progress: number; // 0-100
+}
+
 // Ponto de expansão territorial: círculo branco luminoso que pode ser conquistado
 // e, em seguida, receber uma base avançada construída por engenheiros.
 // Quando `base` é true, o ponto é uma BASE NEUTRA já erguida no meio do mapa: além
@@ -235,15 +249,11 @@ export interface Territory {
   /** NÓ ESTRATÉGICO: território central que decide a vantagem. Quem o domina dobra a
    *  renda territorial e acelera a produção em 25% (ver updateEconomy/updateProduction). */
   strategic?: boolean;
+  village?: VillageSpec;
 }
 
 // Estrutura fixa do motor (base principal, torre defensiva ou base avançada).
-export type StructureKind =
-  | "base-principal"
-  | "torre"
-  | "base-avancada"
-  | "prisao"
-  | "ninho";
+export type StructureKind = "base-principal" | "torre" | "base-avancada" | "prisao" | "ninho";
 
 export interface StructureSpec {
   id: string;
@@ -567,6 +577,11 @@ export interface BattleUnit {
   // caro — quem cruza o mapa inteiro chega debilitado, e quem fica parado também
   // definha. `wear` acumula os segundos de atrito para o motor escalar o dano.
   wear: number;
+  // Carimbos dos últimos avisos táticos, para o texto de combate não repetir a cada
+  // projétil (flanco/foco/supressão).
+  flankFlash?: number;
+  focusFlash?: number;
+  suppressFlash?: number;
 }
 
 export type ProjectileKind = "tracer" | "shell" | "rocket" | "missile";
@@ -595,6 +610,7 @@ export interface Projectile {
   targetY: number;
   travelled: number; // para progresso visual do arco
   totalDistance: number;
+  trail?: number; // acumulador da coluna de fumaça de foguetes/mísseis
   remaining: number; // tempo de vida restante
   alive: boolean;
 }
@@ -609,6 +625,9 @@ export type EffectKind =
   | "fire"
   | "spark"
   | "build"
+  // TEXTO DE COMBATE: "FLANCO", "FOCO", "SUPRIMIDO" sobem do ponto do impacto por
+  // alguns instantes. É leitura tática imediata, não só enfeite.
+  | "text"
   // MARCA DE GUERRA: cratera/queimado persistente deixado por explosões e destruição.
   // Diferente dos demais efeitos, dura dezenas de segundos — o campo conta a história
   // da batalha depois que o fogo apagou.
@@ -625,6 +644,7 @@ export interface VisualEffect {
   remaining: number;
   ttl: number;
   side?: Side;
+  text?: string;
 }
 
 export interface EffectZone {

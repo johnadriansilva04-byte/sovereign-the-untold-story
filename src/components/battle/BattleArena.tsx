@@ -1435,13 +1435,13 @@ export function BattleArena({
       : unitForce(selectedUnit)
     : 0;
   const nearbyEnemyTerritory = selectedUnit
-    ? state.territories
+    ? (state.territories
         .filter((t) => t.owner !== ally)
         .map((t) => ({
           territory: t,
           distance: Math.hypot(selectedUnit.x - t.x, selectedUnit.y - t.y),
         }))
-        .sort((a, b) => a.distance - b.distance)[0] ?? null
+        .sort((a, b) => a.distance - b.distance)[0] ?? null)
     : null;
   const nearbyDefense = nearbyEnemyTerritory
     ? territoryForce(
@@ -1703,7 +1703,7 @@ export function BattleArena({
             {state.effects
               .filter((e) => e.kind === "decal")
               .map((e) => (
-                <EffectGlyph key={e.id} effect={e} />
+                <EffectGlyph key={e.id} effect={e} cam={cam} />
               ))}
 
             {/* Unidades */}
@@ -1738,7 +1738,7 @@ export function BattleArena({
             {state.effects
               .filter((e) => e.kind !== "decal")
               .map((e) => (
-                <EffectGlyph key={e.id} effect={e} />
+                <EffectGlyph key={e.id} effect={e} cam={cam} />
               ))}
 
             {/* Alcance da unidade selecionada */}
@@ -1878,9 +1878,7 @@ export function BattleArena({
             </span>
             {nearbyEnemyTerritory && nearbyEnemyTerritory.distance <= 32 && (
               <span
-                className={cn(
-                  selectedForce >= nearbyDefense ? "text-fact" : "text-destructive",
-                )}
+                className={cn(selectedForce >= nearbyDefense ? "text-fact" : "text-destructive")}
               >
                 território {formatForce(nearbyDefense)}
               </span>
@@ -2277,7 +2275,13 @@ function NinhoGlyph({ s, color }: { s: Structure; color: string }) {
   const y = s.y;
   return (
     <g data-testid="structure-ninho">
-      <ellipse cx={x} cy={y + R * 0.25} rx={R * 1.5} ry={R * 0.9} fill="oklch(0.16 0.01 70 / 0.45)" />
+      <ellipse
+        cx={x}
+        cy={y + R * 0.25}
+        rx={R * 1.5}
+        ry={R * 0.9}
+        fill="oklch(0.16 0.01 70 / 0.45)"
+      />
       {[-1, 0, 1].map((row) => (
         <g key={row}>
           <path
@@ -2296,12 +2300,47 @@ function NinhoGlyph({ s, color }: { s: Structure; color: string }) {
           />
         </g>
       ))}
-      <line x1={x} y1={y + R * 0.1} x2={x} y2={y - R * 0.55} stroke="oklch(0.2 0.02 60)" strokeWidth={R * 0.12} />
-      <line x1={x - R * 0.35} y1={y + R * 0.35} x2={x + R * 0.35} y2={y + R * 0.35} stroke="oklch(0.2 0.02 60)" strokeWidth={R * 0.1} />
-      <line x1={x} y1={y - R * 0.45} x2={x + R * 1.15} y2={y - R * 0.65} stroke={color} strokeWidth={R * 0.18} strokeLinecap="round" />
-      <circle cx={x} cy={y - R * 0.5} r={R * 0.2} fill="oklch(0.25 0.02 60)" stroke={color} strokeWidth={R * 0.06} />
+      <line
+        x1={x}
+        y1={y + R * 0.1}
+        x2={x}
+        y2={y - R * 0.55}
+        stroke="oklch(0.2 0.02 60)"
+        strokeWidth={R * 0.12}
+      />
+      <line
+        x1={x - R * 0.35}
+        y1={y + R * 0.35}
+        x2={x + R * 0.35}
+        y2={y + R * 0.35}
+        stroke="oklch(0.2 0.02 60)"
+        strokeWidth={R * 0.1}
+      />
+      <line
+        x1={x}
+        y1={y - R * 0.45}
+        x2={x + R * 1.15}
+        y2={y - R * 0.65}
+        stroke={color}
+        strokeWidth={R * 0.18}
+        strokeLinecap="round"
+      />
+      <circle
+        cx={x}
+        cy={y - R * 0.5}
+        r={R * 0.2}
+        fill="oklch(0.25 0.02 60)"
+        stroke={color}
+        strokeWidth={R * 0.06}
+      />
       {s.recoil > 0.3 && (
-        <circle cx={x + R * 1.2} cy={y - R * 0.67} r={R * 0.35} fill="oklch(0.95 0.18 85)" opacity={s.recoil * 0.8} />
+        <circle
+          cx={x + R * 1.2}
+          cy={y - R * 0.67}
+          r={R * 0.35}
+          fill="oklch(0.95 0.18 85)"
+          opacity={s.recoil * 0.8}
+        />
       )}
     </g>
   );
@@ -2348,9 +2387,7 @@ function StructureGlyph({
       {s.kind === "base-principal" ? (
         <BasePrincipalGlyph s={s} color={color} />
       ) : (
-        <g
-          transform={`translate(${s.x} ${s.y}) ${standMatrix(cam, 0)} translate(${-s.x} ${-s.y})`}
-        >
+        <g transform={`translate(${s.x} ${s.y}) ${standMatrix(cam, 0)} translate(${-s.x} ${-s.y})`}>
           {s.kind === "prisao" ? (
             <PrisonGlyph s={s} color={color} />
           ) : s.kind === "ninho" ? (
@@ -3179,6 +3216,127 @@ function TerritoryGlyph({
           captura inimiga avança. */}
       {owned && <TerritoryStreets t={t} color={color} />}
       {owned && <TerritoryFence t={t} color={color} breach={breach} />}
+      {/* VILAREJO: oficina especializada do território. Casas baixas + etiqueta da
+          peça que ele fabrica e barra de obra. Um vilarejo de blindados vale mais que
+          um de fuzileiros — e o inimigo vê isso no mapa. */}
+      {t.village &&
+        (() => {
+          const card = militaryById(t.village.cardId);
+          const vx = t.x - t.radius * 0.92;
+          const vy = t.y + t.radius * 0.12;
+          const barW = t.radius * 1.7;
+          const pct = Math.max(0, Math.min(1, t.village.progress / 100));
+          return (
+            <g>
+              <title>
+                {t.village.label}: produz {card.name} em {Math.round(t.village.buildTime)}s
+              </title>
+              <g transform={`translate(${vx} ${vy})`}>
+                {[0, 1, 2].map((i) => {
+                  const hx = (i - 1) * 1.85;
+                  const hy = i === 1 ? -1.05 : 0;
+                  return (
+                    <g key={i} opacity={owned ? 0.98 : 0.62}>
+                      <rect
+                        x={hx - 0.68}
+                        y={hy - 0.62}
+                        width="1.36"
+                        height="1.24"
+                        fill={owned ? color : "oklch(0.55 0.02 85)"}
+                        stroke="oklch(0 0 0 / 0.6)"
+                        strokeWidth="0.16"
+                      />
+                      <path
+                        d={`M ${hx - 0.88} ${hy - 0.62} L ${hx} ${hy - 1.25} L ${hx + 0.88} ${hy - 0.62} Z`}
+                        fill={owned ? "oklch(0.55 0.06 55)" : "oklch(0.42 0.02 80)"}
+                        stroke="oklch(0 0 0 / 0.6)"
+                        strokeWidth="0.14"
+                      />
+                      {i === 1 && (
+                        <rect
+                          x={hx + 0.42}
+                          y={hy - 1.7}
+                          width="0.26"
+                          height="0.62"
+                          fill="oklch(0.3 0.02 60)"
+                          stroke="oklch(0 0 0 / 0.55)"
+                          strokeWidth="0.1"
+                        />
+                      )}
+                    </g>
+                  );
+                })}
+              </g>
+              {owned && (
+                <g opacity="0.75">
+                  {[0, 1, 2].map((i) => (
+                    <circle
+                      key={`smoke${i}`}
+                      cx={vx + 0.42}
+                      cy={vy - 2.15 - i * 0.55}
+                      r={0.22 + i * 0.08}
+                      fill="oklch(0.86 0.01 85)"
+                      opacity={0.4 - i * 0.1}
+                    >
+                      <animate
+                        attributeName="cy"
+                        values={`${vy - 2.05 - i * 0.55};${vy - 3.1 - i * 0.55}`}
+                        dur="3.6s"
+                        begin={`${i * 0.7}s`}
+                        repeatCount="indefinite"
+                      />
+                      <animate
+                        attributeName="opacity"
+                        values="0.38;0"
+                        dur="3.6s"
+                        begin={`${i * 0.7}s`}
+                        repeatCount="indefinite"
+                      />
+                    </circle>
+                  ))}
+                </g>
+              )}
+              <text
+                x={t.x}
+                y={t.y + t.radius * 0.98}
+                textAnchor="middle"
+                fontSize="1.15"
+                fontFamily="var(--font-mono)"
+                fill={owned ? color : "oklch(0.86 0.02 85)"}
+                opacity={0.95}
+                fontWeight={700}
+                letterSpacing="0.05em"
+                stroke="oklch(0 0 0 / 0.7)"
+                strokeWidth="0.38"
+                paintOrder="stroke"
+                strokeLinejoin="round"
+                transform={uprightText(cam, t.x, t.y + t.radius * 0.98)}
+              >
+                VILAREJO · {card.short}
+              </text>
+              {owned && (
+                <>
+                  <rect
+                    x={t.x - barW / 2}
+                    y={t.y + t.radius * 1.12}
+                    width={barW}
+                    height="0.55"
+                    fill="oklch(0 0 0 / 0.55)"
+                    stroke="oklch(0 0 0 / 0.35)"
+                    strokeWidth="0.08"
+                  />
+                  <rect
+                    x={t.x - barW / 2}
+                    y={t.y + t.radius * 1.12}
+                    width={barW * pct}
+                    height="0.55"
+                    fill={color}
+                  />
+                </>
+              )}
+            </g>
+          );
+        })()}
       {/* TORRE + BANDEIRA do dono: dominar o território ergue a torre. O `key` pelo
           lado remonta o glifo quando o território troca de mãos, repetindo o hasteamento. */}
       {owned && (
@@ -3600,6 +3758,33 @@ function UnitGlyph({
               />
             );
           })}
+        </g>
+      )}
+      {unit.hero && (
+        <g>
+          <circle
+            cx={unit.x}
+            cy={y}
+            r={r * 3.2}
+            fill="none"
+            stroke="var(--fact)"
+            strokeWidth="0.28"
+            strokeDasharray="1.4 1.2"
+            opacity="0.55"
+          >
+            <animate
+              attributeName="r"
+              values={`${r * 2.8};${r * 3.5};${r * 2.8}`}
+              dur="2.4s"
+              repeatCount="indefinite"
+            />
+            <animate
+              attributeName="opacity"
+              values="0.28;0.65;0.28"
+              dur="2.4s"
+              repeatCount="indefinite"
+            />
+          </circle>
         </g>
       )}
       <g
@@ -4455,7 +4640,13 @@ function ProjectileGlyph({ projectile: p }: { projectile: Projectile }) {
 // Efeitos visuais
 // ---------------------------------------------------------------------------
 
-function EffectGlyph({ effect: e }: { effect: VisualEffect }) {
+function EffectGlyph({
+  effect: e,
+  cam,
+}: {
+  effect: VisualEffect;
+  cam?: Pick<Camera, "rotateDeg" | "tiltDeg">;
+}) {
   const life = Math.max(0, e.remaining / e.ttl);
   switch (e.kind) {
     case "tracer": {
@@ -4469,7 +4660,7 @@ function EffectGlyph({ effect: e }: { effect: VisualEffect }) {
             y1={e.y}
             x2={e.x2 ?? e.x}
             y2={e.y2 ?? e.y}
-            stroke="oklch(0.95 0.14 80)"
+            stroke={e.side === "red" ? "oklch(0.82 0.2 32)" : "oklch(0.95 0.14 80)"}
             strokeWidth={0.16 + life * 0.16}
             strokeLinecap="round"
             opacity={life * 0.9}
@@ -4478,7 +4669,7 @@ function EffectGlyph({ effect: e }: { effect: VisualEffect }) {
             cx={e.x}
             cy={e.y}
             r={0.5 * life + 0.2}
-            fill="oklch(0.98 0.16 85)"
+            fill={e.side === "red" ? "oklch(0.9 0.18 35)" : "oklch(0.98 0.16 85)"}
             opacity={life}
           />
         </g>
@@ -4492,7 +4683,7 @@ function EffectGlyph({ effect: e }: { effect: VisualEffect }) {
             cx={e.x}
             cy={e.y}
             r={1.1 * life + 0.35}
-            fill="oklch(0.95 0.16 80)"
+            fill={e.side === "red" ? "oklch(0.88 0.18 38)" : "oklch(0.95 0.16 80)"}
             opacity={life * 0.95}
           />
           <circle
@@ -4661,6 +4852,33 @@ function EffectGlyph({ effect: e }: { effect: VisualEffect }) {
             fill="oklch(0.16 0.015 55 / 0.4)"
           />
         </g>
+      );
+    }
+    case "text": {
+      // TEXTO TÁTICO: sobe do alvo e desvanece. Fica "em pé" na tela (uprightText)
+      // para não ser esmagado pela inclinação da câmera.
+      const rise = (1 - life) * 3.2;
+      const tx = e.x;
+      const ty = e.y - rise;
+      return (
+        <text
+          x={tx}
+          y={ty}
+          textAnchor="middle"
+          fontSize="2.15"
+          letterSpacing="0.04em"
+          fontFamily="var(--font-mono)"
+          fontWeight={800}
+          fill={e.side === "red" ? "var(--enemy)" : "var(--fact)"}
+          stroke="oklch(0 0 0 / 0.78)"
+          strokeWidth="0.5"
+          paintOrder="stroke"
+          strokeLinejoin="round"
+          opacity={Math.min(1, life * 1.6)}
+          transform={uprightText(cam, tx, ty)}
+        >
+          {e.text ?? ""}
+        </text>
       );
     }
     case "impact":

@@ -170,3 +170,38 @@ export const ACTIVE_SIGNATURES: Record<string, ActiveSignature> = {
 export function activeSignature(cardId: string): ActiveSignature | null {
   return ACTIVE_SIGNATURES[cardId] ?? null;
 }
+
+// ---------------------------------------------------------------------------
+// PERFIL TÁTICO POR CARTA — como a peça se comporta no campo, além do dano.
+// ---------------------------------------------------------------------------
+// `standoff` é a fração do alcance em que a unidade PARA para atirar: fuzileiro
+// segura a linha, assalto encosta, artilharia fica no limite máximo. `flanker`
+// procura o lado/rear do alvo, `focus` prefere o alvo já castigado e `cover` busca
+// terreno coberto quando está sob fogo. São diferenças que o jogador vê no movimento,
+// não só números na ficha.
+export interface TacticalProfile {
+  standoff: number;
+  flanker?: boolean;
+  focus?: boolean;
+}
+
+const DEFAULT_TACTICS: TacticalProfile = { standoff: 0.8 };
+
+export const TACTICAL_PROFILES: Record<string, TacticalProfile> = {
+  "inf-fuzileiros": { standoff: 0.95, focus: true },
+  "inf-assalto": { standoff: 0.45, flanker: true },
+  "inf-antitanque": { standoff: 1.0, focus: true },
+  "inf-sniper": { standoff: 1.0, focus: true },
+  "art-morteiro": { standoff: 1.0 },
+  "art-canhao": { standoff: 1.0 },
+  "art-obus": { standoff: 1.0 },
+  "bld-tanque": { standoff: 0.55 },
+  "bld-vbld": { standoff: 0.55 },
+  "bld-caca-tanques": { standoff: 0.9, focus: true },
+  "rec-drone": { standoff: 0.8, flanker: true },
+  "rec-drone-combate": { standoff: 0.7, flanker: true, focus: true },
+};
+
+export function tacticsFor(cardId: string): TacticalProfile {
+  return TACTICAL_PROFILES[cardId] ?? DEFAULT_TACTICS;
+}

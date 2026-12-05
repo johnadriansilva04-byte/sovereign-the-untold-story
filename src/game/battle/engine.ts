@@ -26,6 +26,7 @@ import {
   activeSignature,
   counterMultiplier,
   MEN_PER_UNIT,
+  tacticsFor,
   TROOP_POOL,
   type ActiveSignatureId,
 } from "./troops";
@@ -279,7 +280,11 @@ export function createBattle(config: BattleConfig): BattleState {
     red,
     zones: [],
     structures,
-    territories: arena.territories.map((t) => ({ ...t, progress: { ...t.progress } })),
+    territories: arena.territories.map((t) => ({
+      ...t,
+      progress: { ...t.progress },
+      ...(t.village ? { village: { ...t.village, progress: 0 } } : {}),
+    })),
     ...(bridgeSites.length > 0 ? { bridges: bridgeSites } : {}),
     projectiles: [],
     effects: [],
@@ -958,6 +963,7 @@ export function cloneArena(arena: Arena): Arena {
       ...t,
       owner: "neutro",
       progress: { blue: 0, red: 0 },
+      ...(t.village ? { village: { ...t.village, progress: 0 } } : {}),
     })),
     structures: arena.structures.map((s) => ({ ...s })),
     obstacles: arena.obstacles.map((o) => ({ ...o })),
@@ -2216,7 +2222,9 @@ function addEffect(
               ? 0.12
               : kind === "decal"
                 ? 55
-                : 0.18;
+                : kind === "text"
+                  ? 1.15
+                  : 0.18;
   state.effects.push({
     id: `fx${state.fxSeq++}`,
     kind,
@@ -2451,6 +2459,7 @@ export function stepBattle(state: BattleState, dt: number): BattleState {
   state.phase = state.t < MOBILIZACAO_SECONDS ? "mobilizacao" : pressao ? "pressao" : "combate";
 
   updateEconomy(state, dt);
+  updateVillages(state, dt);
   // A recarga das CARTAS continua: é o freio de curto prazo contra o spam. O Sov (finito)
   // é o freio de longo prazo — não regenera, só volta de território conquistado.
   tickRecharge(state.blue, dt);
@@ -2518,6 +2527,67 @@ function updateEconomy(state: BattleState, dt: number): void {
       cfg.command = Math.min(cfg.commandMax, cfg.command + grant);
       cfg.coins += grant;
     }
+  }
+}
+
+/** VILAREJOS: fábricas do mapa. O dono recebe a peça da especialidade quando a obra
+ *  termina; inimigo dentro do perímetro sabota a linha (progresso recua). O custo é
+ *  o mesmo da produção normal — Sov e efetivo — para o vilarejo não virar exército
+ *  infinito de graça. */
+function updateVillages(state: BattleState, dt: number): void {
+  // Vilarejos são uma regra do TEATRO DE SOLDADOS (battle/campaign). Simulações de
+  // balanceamento sem efetivo continuam com o motor clássico, sem fábricas no mapa.
+  if (!(state.config.troopRules ?? false)) return;
+  for (const t of state.territories) {
+    const v = t.village;
+    if (!v || t.owner === "neutro") continue;
+    const owner = t.owner;
+    const cfg = owner === "blue" ? state.blue : state.red;
+    const foe = owner === "blue" ? state.red : state.blue;
+    const contested = foe.units.some(
+      (u) => u.alive && !u.surrendered && dist(u.x, u.y, t.x, t.y) <= t.radius + 1,
+    );
+    if (contested) {
+      v.progress = Math.max(0, v.progress - dt * 6);
+      continue;
+    }
+    v.progress = Math.min(
+      100,
+      v.progress +
+        (100 / Math.max(8, v.buildTime)) * dt * (holdsStrategic(state, owner) ? 1.25 : 1),
+    );
+    if (v.progress < 100) continue;
+    if (aliveUnits(state, owner) + 1 > MAX_UNITS_PER_SIDE) continue;
+    const card = militaryById(v.cardId);
+    if (card.kind !== "militar" || card.hero) continue;
+    const men = (MEN_PER_UNIT[card.category] ?? 1) * Math.max(1, card.squad?.base ?? 1);
+    const sov = effectiveCost(card, cfg.doctrine);
+    const troopRules = state.config.troopRules ?? false;
+    if (cfg.command < sov || (troopRules && cfg.troops < men)) continue;
+    cfg.command -= sov;
+    if (troopRules) cfg.troops = Math.max(0, cfg.troops - men);
+    const groupLabel = nextPlatoonLabel(state, owner);
+    const nu = spawnUnit(
+      state,
+      owner,
+      card.id,
+      clamp(t.x + (owner === "blue" ? 2.5 : -2.5), WORLD_X_MIN, WORLD_X_MAX),
+      clamp(t.y + 3, WORLD_Y_MIN, WORLD_Y_MAX),
+      { groupId: `g${state.nextId}`, groupLabel },
+    );
+    nu.goalX = t.x;
+    nu.goalY = t.y;
+    nu.holdAtGoal = true;
+    nu.order = "defender";
+    cfg.units.push(nu);
+    v.progress = 0;
+    addEffect(state, "build", t.x, t.y, t.radius * 0.9, { side: owner });
+    pushLog(
+      state,
+      owner,
+      "construcao",
+      `${v.label} entrega ${card.name} — ${groupLabel} pronto para a linha.`,
+    );
   }
 }
 
@@ -2733,6 +2803,21 @@ function routDestination(state: BattleState, u: BattleUnit): { x: number; y: num
 }
 
 function updateUnit(state: BattleState, u: BattleUnit, dt: number): void {
+  // AVISO DE SUPRESSÃO: quem está sob fogo próximo perde cadência e precisão. O
+  // texto não é decoração — avisa o jogador por que aquele pelotão "travou".
+  if (
+    (state.config.troopRules ?? false) &&
+    (u.suppressed ?? 0) > 0 &&
+    state.t - (u.suppressFlash ?? -99) > 3
+  ) {
+    u.suppressFlash = state.t;
+    addEffect(state, "text", u.x, u.y - u.radius - 2.2, 0, {
+      text: "SUPRIMIDO",
+      side: u.side,
+      ttl: 1,
+      remaining: 1,
+    });
+  }
   if (u.smoke > 0) u.smoke = Math.max(0, u.smoke - dt);
   if (u.hitFlash > 0) u.hitFlash = Math.max(0, u.hitFlash - dt);
   if (u.revealed > 0) u.revealed = Math.max(0, u.revealed - dt);
@@ -2826,12 +2911,24 @@ function updateUnit(state: BattleState, u: BattleUnit, dt: number): void {
     // alcance e PARA ali para atirar — não encosta no alvo. O alcance é medido até a
     // BORDA do alvo (igual a selectTarget); a folga evita o "amontoa e gira". A tropa em
     // ordem de captura avança ATÉ a distância de prender, para encostar e carregar.
+    const tactics = (state.config.troopRules ?? false) ? tacticsFor(u.cardId) : null;
     const stopDist = u.captureOrder
       ? Math.max(0, u.radius + (target.radius ?? 0) + CAPTURE_GRAB_RANGE - 1)
-      : (u.range + (target.radius ?? 0)) * ENGAGE_STANDOFF;
+      : (u.range + (target.radius ?? 0)) * (tactics?.standoff ?? ENGAGE_STANDOFF);
     const advance = Boolean(u.captureOrder) || u.range < ENGAGE_RADIUS;
     if (!driving && advance && distToTarget > stopDist) {
-      moveToward(state, u, target.x, target.y, dt, slow);
+      // MANOBRA DE FLANCO: assalto e drones não entram de frente. Aproximam-se por
+      // um arco lateral e só endireitam no último trecho — é o que produz o "FLANCO"
+      // no dano e o movimento de pinça visível no campo.
+      let tx = target.x;
+      let ty = target.y;
+      if (tactics?.flanker && target.kind === "unit" && distToTarget > stopDist * 1.8) {
+        const sign = Number(u.id.replace(/\D/g, "")) % 2 === 0 ? 1 : -1;
+        const approach = Math.atan2(target.y - u.y, target.x - u.x) + sign * 0.85;
+        tx = target.x - Math.cos(approach) * stopDist;
+        ty = target.y - Math.sin(approach) * stopDist;
+      }
+      moveToward(state, u, tx, ty, dt, slow);
     }
     return;
   }
@@ -3734,10 +3831,64 @@ interface TargetRef {
   bounty?: boolean;
 }
 
+function normalizeAngle(a: number): number {
+  while (a > Math.PI) a -= Math.PI * 2;
+  while (a < -Math.PI) a += Math.PI * 2;
+  return a;
+}
+
+/** FLANCO: atacar pela lateral ou pelas costas de quem está engajado vale mais.
+ *  O alvo aponta a arma para o inimigo atual; quem chega de outro ângulo pega a
+ *  formação desprevenida. É a recompensa por manobrar em vez de empilhar no centro. */
+function flankingMultiplier(
+  from: BattleUnit | null,
+  target: BattleUnit,
+): { mult: number; label: string | null } {
+  if (!from || from.domain !== "terra" || target.domain !== "terra")
+    return { mult: 1, label: null };
+  const facing = target.heading ?? target.aim;
+  const toAttacker = Math.atan2(from.y - target.y, from.x - target.x);
+  const delta = Math.abs(normalizeAngle(toAttacker - facing));
+  const rear = delta > Math.PI * 0.66;
+  const side = delta > Math.PI * 0.36;
+  if (!rear && !side) return { mult: 1, label: null };
+  let mult = rear ? 1.35 : 1.15;
+  if (target.engaged) mult += 0.05;
+  return { mult, label: rear ? "FLANCO" : "LATERAL" };
+}
+
+/** FOCO: cada aliado que já mira o mesmo alvo soma 8% de dano, até +24%. */
+function focusMultiplier(
+  state: BattleState,
+  from: BattleUnit | null,
+  target: BattleUnit,
+): { mult: number; count: number } {
+  if (!from) return { mult: 1, count: 0 };
+  const cfg = from.side === "blue" ? state.blue : state.red;
+  let count = 0;
+  for (const a of cfg.units) {
+    if (!a.alive || a.id === from.id) continue;
+    if (a.targetId === target.id) count += 1;
+  }
+  return { mult: 1 + Math.min(0.24, count * 0.08), count };
+}
+
+/** AURA DO CHANCELER: o comandante inspira quem está perto. +10% de dano e um
+ *  anel visível no campo; perder o herói também é perder essa coesão. */
+function heroAuraMultiplier(state: BattleState, u: BattleUnit): number {
+  if (!(state.config.troopRules ?? false) || u.hero) return 1;
+  const heroId = state.heroes[u.side].unitId;
+  if (!heroId) return 1;
+  const hero = findUnit(state, heroId);
+  if (!hero?.alive) return 1;
+  return dist(u.x, u.y, hero.x, hero.y) <= 18 ? 1.1 : 1;
+}
+
 function selectTarget(state: BattleState, u: BattleUnit): TargetRef | null {
   const enemy = other(u.side);
   const enemyCfg = enemy === "blue" ? state.blue : state.red;
   const priority = priorityFor(u);
+  const tactics = tacticsFor(u.cardId);
 
   const units: TargetRef[] = [];
   for (const e of enemyCfg.units) {
@@ -3785,6 +3936,29 @@ function selectTarget(state: BattleState, u: BattleUnit): TargetRef | null {
     // ESPÓLIO: a tropa reconhece a unidade que porta uma carta que ainda não temos e a
     // caça com afinco — capturar a carta vale mais que a baixa em si.
     if (t.bounty) s += 120;
+    if (t.kind === "unit" && (state.config.troopRules ?? false)) {
+      const e = findUnit(state, t.id);
+      if (e) {
+        // FOGO CONCENTRADO: alvo já ferido, marcado ou suprimido vira ímã. O pelotão
+        // não se dispersa em duelo individual — ele derruba a peça mais fraca primeiro.
+        if (tactics.focus) s += (1 - Math.max(0, e.hp) / Math.max(1, e.maxHp)) * 30;
+        if ((e.markTimer ?? 0) > 0) s += 34;
+        if ((e.suppressed ?? 0) > 0) s += 8;
+        if (e.hero) s += 18;
+        if (u.category === "reconhecimento" && e.category === "artilharia") s += 28;
+        if (u.category === "blindado" && e.category === "infantaria") s += 14;
+        if (
+          u.category === "infantaria" &&
+          e.category === "blindado" &&
+          u.cardId === "inf-antitanque"
+        )
+          s += 34;
+      }
+      const cfg = u.side === "blue" ? state.blue : state.red;
+      let focus = 0;
+      for (const a of cfg.units) if (a.alive && a.id !== u.id && a.targetId === t.id) focus += 1;
+      s += Math.min(3, focus) * 12;
+    }
     return s;
   };
 
@@ -3844,7 +4018,7 @@ function fireWeapon(state: BattleState, u: BattleUnit, target: TargetRef): void 
   const angle = Math.atan2(target.y - u.y, target.x - u.x);
   const mx = u.x + Math.cos(angle) * (u.radius + w.muzzle);
   const my = u.y + Math.sin(angle) * (u.radius + w.muzzle);
-  let dmg = u.dmg * combinedArmsMultiplier(state, u);
+  let dmg = u.dmg * combinedArmsMultiplier(state, u) * heroAuraMultiplier(state, u);
   u.shots = (u.shots ?? 0) + 1;
   const sig = signatureOf(state, u);
   // EMBOSCADA (caça-tanques): o primeiro disparo contra blindado é o dobro — quem
@@ -3872,6 +4046,20 @@ function fireWeapon(state: BattleState, u: BattleUnit, target: TargetRef): void 
 
   if (w.tracer) {
     addEffect(state, "tracer", mx, my, 0, { x2: aimX, y2: aimY, side: u.side });
+    // RAJADA: o gatilho automático cospe mais traçantes no mesmo instante. São
+    // visuais — o dano continua concentrado no disparo principal — mas é o que faz
+    // fuzil automático, VBTP e assalto parecerem armas de verdade no campo.
+    const burst = Math.max(1, Math.min(6, w.burst ?? 1));
+    const reach = dist(mx, my, aimX, aimY);
+    for (let b = 1; b < burst; b++) {
+      const jitter = (b - (burst - 1) / 2) * 0.028;
+      addEffect(state, "tracer", mx, my, 0, {
+        x2: mx + Math.cos(angle + jitter) * reach,
+        y2: my + Math.sin(angle + jitter) * reach,
+        side: u.side,
+      });
+      addEffect(state, "muzzle", mx, my, u.radius * 0.35, { side: u.side });
+    }
     if (directHit) {
       applyHit(state, u, target, dmg, aimX, aimY, u.dmgVs);
     } else if (nearMiss) {
@@ -4034,6 +4222,15 @@ function updateProjectiles(state: BattleState, dt: number): void {
     p.x += p.vx * dt;
     p.y += p.vy * dt;
     p.travelled += step;
+    // RASTRO DE FOGUETE: a cada ~2,5 unidades o míssil deixa uma bolha de fumaça.
+    // É o que dá leitura de "foguete de verdade" cruzando o campo, não um ponto seco.
+    if (p.kind === "rocket" || p.kind === "missile") {
+      p.trail = (p.trail ?? 0) + step;
+      if (p.trail >= 2.5) {
+        p.trail = 0;
+        addEffect(state, "smoke", p.x, p.y, p.kind === "missile" ? 0.8 : 0.55, { side: p.side });
+      }
+    }
 
     if (intercept(state, p)) explode(state, p);
   }
@@ -4391,6 +4588,29 @@ function damageUnit(
     target.category === "blindado"
   )
     final *= 1.6;
+  const tactical = state.config.troopRules ?? false;
+  const flank = tactical ? flankingMultiplier(from, target) : { mult: 1, label: null };
+  final *= flank.mult;
+  const focus = tactical ? focusMultiplier(state, from, target) : { mult: 1, count: 0 };
+  final *= focus.mult;
+  if (flank.label && from && state.t - (target.flankFlash ?? -99) > 1.6) {
+    target.flankFlash = state.t;
+    addEffect(state, "text", target.x, target.y - target.radius - 1.2, 0, {
+      text: `${flank.label} +${Math.round((flank.mult - 1) * 100)}%`,
+      side: from.side,
+      ttl: 1.15,
+      remaining: 1.15,
+    });
+  }
+  if (focus.count > 0 && from && state.t - (target.focusFlash ?? -99) > 2.2) {
+    target.focusFlash = state.t;
+    addEffect(state, "text", target.x, target.y - target.radius - 3.1, 0, {
+      text: `FOCO x${focus.count + 1}`,
+      side: from.side,
+      ttl: 1.1,
+      remaining: 1.1,
+    });
+  }
   target.hp -= final;
   if (final > 0) target.hitFlash = 2.5;
   if (target.hp <= 0 && target.alive) {
@@ -4965,9 +5185,7 @@ function moveToward(
       const half = band.width / 2;
       // A saída fica no lado do DESTINO; usar o lado atual faria a tropa voltar
       // depois de cruzar o meio do vão.
-      const dir = cross.vertical
-        ? Math.sign(tx - centerX) || 1
-        : Math.sign(ty - centerY) || 1;
+      const dir = cross.vertical ? Math.sign(tx - centerX) || 1 : Math.sign(ty - centerY) || 1;
       const onBridge = pointInRect(u.x, u.y, cross.bridge);
       // Entrada do lado de ORIGEM e saída do lado do DESTINO: a linha entre as duas
       // fica sempre sobre a ponte, sem cortar a curva na margem.

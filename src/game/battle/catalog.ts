@@ -161,6 +161,7 @@ export const militaryCards: MilitaryCard[] = [
       homing: false,
       muzzle: 1.6,
       tracer: true,
+      burst: 2,
     },
     // A carta representa um PELOTÃO: ~9 soldados no nível 1, teto de 16.
     squad: { base: 9, perLevel: 0.5, max: 16, spacing: 2.6 },
@@ -190,6 +191,7 @@ export const militaryCards: MilitaryCard[] = [
       homing: false,
       muzzle: 1.6,
       tracer: true,
+      burst: 4,
     },
     // Grupo de assalto: 5 soldados pesados no nível 1, teto de 10.
     squad: { base: 5, perLevel: 0.34, max: 10, spacing: 3.0 },
@@ -616,6 +618,7 @@ export const militaryCards: MilitaryCard[] = [
       homing: false,
       muzzle: 2.4,
       tracer: true,
+      burst: 3,
     },
     priority: [INF],
     // Pelotão mecanizado: 2 VBTP no nível 1, até 4.
@@ -1493,6 +1496,21 @@ function standardTerritories(): Territory[] {
     const [rid, rname] = redNames[id]!;
     const [rx, ry] = mirror(x, y);
     list.push(terr(rid, rname, rx, ry, r));
+  }
+  // VILAREJOS: cada um é uma oficina especializada. A junção de vários no mapa cria
+  // uma economia de guerra viva — tomar o vilarejo de blindados do inimigo troca o
+  // fluxo de tanques dele por fuzileiros seus.
+  const villages: Record<string, { cardId: string; label: string; buildTime: number }> = {
+    "t-w1": { cardId: "inf-fuzileiros", label: "Vilarejo de Fuzileiros", buildTime: 42 },
+    "t-e1": { cardId: "inf-fuzileiros", label: "Vilarejo de Fuzileiros", buildTime: 42 },
+    "t-w2": { cardId: "bld-tanque", label: "Vilarejo de Blindados", buildTime: 95 },
+    "t-e2": { cardId: "bld-tanque", label: "Vilarejo de Blindados", buildTime: 95 },
+    "bn-n": { cardId: "inf-assalto", label: "Vilarejo de Assalto", buildTime: 62 },
+    "bn-s": { cardId: "art-canhao", label: "Vilarejo de Artilharia", buildTime: 88 },
+  };
+  for (const t of list) {
+    const v = villages[t.id];
+    if (v) t.village = { ...v, progress: 0 };
   }
   return list;
 }

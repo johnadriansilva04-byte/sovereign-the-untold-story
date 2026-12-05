@@ -492,9 +492,10 @@ export const difficulties: DifficultyDef[] = [
     id: "recruta",
     name: "Recruta",
     summary: "O inimigo hesita e economiza demais. Ideal para aprender a arena.",
-    aiIntervalMult: 1.45,
-    aiCommandMult: 0.95,
-    aiReserveBonus: 2,
+    // Mesma âncora do início da campanha: decisão lenta e economia contida.
+    aiIntervalMult: 3.2,
+    aiCommandMult: 0.5,
+    aiReserveBonus: 3,
     rewardMult: 0.7,
   },
   {

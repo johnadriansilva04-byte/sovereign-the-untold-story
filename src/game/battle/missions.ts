@@ -496,7 +496,9 @@ export const missions: MissionDef[] = [
     terrain: "Floresta",
     objectiveKind: "territorial",
     objectiveText: "Reorganize as posições de saúde pública sob pressão.",
-    duration: 300,
+    // Floresta ampla + objetivo territorial: 5 min fechavam a janela antes de o
+    // jogador consolidar posições. 7 min dão espaço para a manobra decidir.
+    duration: 420,
     missionNote: "Quem financia a escola define o currículo.",
     brief: "Reforma, cortes e fechamentos. Reorganize os postos de saúde sem entregar o currículo.",
     enemyCountry: {
@@ -1544,6 +1546,7 @@ function cloneArena(arena: Arena): Arena {
       ...t,
       owner: "neutro",
       progress: { blue: 0, red: 0 },
+      ...(t.village ? { village: { ...t.village, progress: 0 } } : {}),
     })),
     structures: arena.structures.map((s) => ({ ...s })),
     obstacles: arena.obstacles.map((o) => ({ ...o })),
