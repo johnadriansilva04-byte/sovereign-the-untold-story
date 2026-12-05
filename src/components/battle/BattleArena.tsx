@@ -55,6 +55,9 @@ import type {
   WaterBand,
 } from "@/game/battle/types";
 
+type CameraMode = "lente" | "teatro";
+const MICRO_ZOOM = 4.2;
+
 interface Props {
   state: BattleState;
   /** Lado que o jogador controla (padrão azul). No PvP o convidado controla o vermelho. */
@@ -842,35 +845,43 @@ export function BattleArena({
   const foe: Side = localSide === "blue" ? "red" : "blue";
   const allyUnits = state[ally].units;
   const foeUnits = state[foe].units;
-  // CÂMERA DE COMANDO: o mapa gigante continua visível, mas o jogador pode aproximar
-  // num ponto (clique no minimapa) ou SEGUIR o chanceler. `null` = mapa inteiro.
+  // CÂMERA DE COMANDO: dois modos principais. TEATRO abre o mapa inteiro para mandar
+  // tropas e ler a força de cada setor; LENTE desce no chanceler e mostra só ele em
+  // close-up. `cameraFocus` também serve ao clique no minimapa, mas não vira um terceiro
+  // modo: o botão TEATRO sempre volta ao mapa inteiro.
+  const [cameraMode, setCameraMode] = useState<CameraMode>("teatro");
   const [cameraFocus, setCameraFocus] = useState<CameraFocus | null>(null);
-  const [followHero, setFollowHero] = useState(false);
   const heroUnit = allyUnits.find((u) => u.alive && u.hero);
   useEffect(() => {
-    if (!followHero) return;
+    if (cameraMode !== "lente") return;
     let raf = 0;
     let last = 0;
     const tick = (now: number) => {
       if (now - last > 120) {
         last = now;
         const hero = state[ally].units.find((u) => u.alive && u.hero);
-        if (hero) setCameraFocus({ x: hero.x, y: hero.y, zoom: 1.7 });
-        else setFollowHero(false);
+        if (hero) setCameraFocus({ x: hero.x, y: hero.y, zoom: MICRO_ZOOM });
+        else {
+          setCameraFocus(null);
+          setCameraMode("teatro");
+        }
       }
       raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [followHero, state, ally]);
-  const toggleFollowHero = () => {
-    if (followHero) {
-      setFollowHero(false);
+  }, [cameraMode, state, ally]);
+  const chooseCameraMode = (mode: CameraMode) => {
+    if (mode === "lente") {
+      const hero = state[ally].units.find((u) => u.alive && u.hero);
+      if (!hero) return;
+      onCancelOperation?.();
+      onSelectUnit(null);
+      setCameraFocus({ x: hero.x, y: hero.y, zoom: MICRO_ZOOM });
+    } else {
       setCameraFocus(null);
-      return;
     }
-    setFollowHero(true);
-    if (heroUnit) setCameraFocus({ x: heroUnit.x, y: heroUnit.y, zoom: 1.7 });
+    setCameraMode(mode);
   };
   // Tamanho de layout do palco: alimenta a câmera (encaixe uniforme + giro em retrato).
   const [stageSize, setStageSize] = useState<{ w: number; h: number } | null>(null);
@@ -1026,11 +1037,11 @@ export function BattleArena({
 
   // Unidade aliada mais próxima do ponto, dentro de uma tolerância em pixels.
   const pickAllyUnit = (ax: number, ay: number): string | null => {
-    return pickUnit(ax, ay, allyUnits);
+    return pickUnit(ax, ay, visibleAllyUnits);
   };
 
   const pickEnemyUnit = (ax: number, ay: number): string | null => {
-    return pickUnit(ax, ay, foeUnits);
+    return pickUnit(ax, ay, visibleFoeUnits);
   };
 
   const pickUnit = (ax: number, ay: number, list: BattleUnit[]): string | null => {
@@ -1099,6 +1110,12 @@ export function BattleArena({
     () => [...state.blue.units, ...state.red.units],
     [state.blue.units, state.red.units],
   );
+  const micro = cameraMode === "lente";
+  // No close-up só o chanceler aparece: os demais glifos saem do palco para a lente
+  // não virar um amontoado de silhuetas. A batalha continua rodando no motor.
+  const visibleUnits = micro ? units.filter((u) => u.alive && u.hero && u.side === ally) : units;
+  const visibleAllyUnits = micro ? visibleUnits : allyUnits;
+  const visibleFoeUnits = micro ? [] : foeUnits;
   const selected = units.find((u) => u.id === selectedUnitId) ?? null;
 
   // MOVIMENTO SUAVE: o motor anda em passos de 100 ms (10 Hz), o que fazia a tropa
@@ -1413,10 +1430,11 @@ export function BattleArena({
           region={regionPolys[i] ?? []}
           cam={cam}
           force={territoryForces[i] ?? 0}
+          showLabels={!micro}
         />
       )),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [territoryKey, regionPolys, cam],
+    [territoryKey, regionPolys, cam, micro],
   );
 
   // MENU DE MANDATOS: aparece junto da tropa clicada, não numa barra fixa. A seleção
@@ -1531,6 +1549,27 @@ export function BattleArena({
           aria-hidden
           className="pointer-events-none absolute inset-0 bg-[linear-gradient(to_right,oklch(0.72_0.02_80_/_0.07)_1px,transparent_1px),linear-gradient(to_bottom,oklch(0.72_0.02_80_/_0.07)_1px,transparent_1px)] bg-[size:56px_56px] [mask-image:radial-gradient(ellipse_at_center,black,transparent_78%)]"
         />
+      )}
+      {micro && (
+        <>
+          {/* LENTE: vinheta cinematográfica fecha as beiradas e puxa o olho para o
+              chanceler. É só apresentação; não altera a simulação. */}
+          <div
+            aria-hidden
+            className="pointer-events-none absolute inset-0 z-20 bg-[radial-gradient(ellipse_at_center,transparent_34%,oklch(0.03_0.01_80_/_0.58)_100%)]"
+          />
+          {heroUnit && (
+            <div className="pointer-events-none absolute left-3 top-32 z-30 border-l border-primary/60 pl-2">
+              <p className="font-mono text-[8px] uppercase tracking-[0.26em] text-primary">
+                Lente · Chanceler
+              </p>
+              <p className="font-display text-lg leading-tight text-foreground">{heroUnit.name}</p>
+              <p className="font-mono text-[9px] uppercase tracking-wider text-muted-foreground">
+                Força {formatForce(unitForce(heroUnit))}
+              </p>
+            </div>
+          )}
+        </>
       )}
       <div
         ref={stageRef}
@@ -1682,15 +1721,16 @@ export function BattleArena({
                 key={p.id}
                 point={p}
                 cam={cam}
-                hideLabel={state.territories.some(
-                  (t) => t.base && Math.hypot(t.x - p.x, t.y - p.y) < 10,
-                )}
+                hideLabel={
+                  micro ||
+                  state.territories.some((t) => t.base && Math.hypot(t.x - p.x, t.y - p.y) < 10)
+                }
               />
             ))}
 
             {/* Estruturas */}
             {state.structures.map((s) => (
-              <StructureGlyph key={s.id} structure={s} cam={cam} />
+              <StructureGlyph key={s.id} structure={s} cam={cam} showStatus={!micro} />
             ))}
 
             {/* Zonas de efeito (fumaça, gás, reconhecimento) */}
@@ -1707,7 +1747,7 @@ export function BattleArena({
               ))}
 
             {/* Unidades */}
-            {units.map((u) => {
+            {visibleUnits.map((u) => {
               const dim = u.side === foe && !u.seen[ally] && u.revealed <= 0;
               const inTroop =
                 u.side === ally && selectedGroup !== null && u.groupId === selectedGroup;
@@ -1739,6 +1779,13 @@ export function BattleArena({
               .filter((e) => e.kind !== "decal")
               .map((e) => (
                 <EffectGlyph key={e.id} effect={e} cam={cam} />
+              ))}
+
+            {/* LEITURA MACRO: força e composição de cada setor. Só no TEATRO — no
+                close-up esses números quebrariam a lente do chanceler. */}
+            {!micro &&
+              state.territories.map((t) => (
+                <TerritoryMacroBadge key={`macro-${t.id}`} territory={t} state={state} cam={cam} />
               ))}
 
             {/* Alcance da unidade selecionada */}
@@ -1805,33 +1852,43 @@ export function BattleArena({
         </svg>
       </div>
 
-      {/* CÂMERA E MINIMAPA: o mapa grande continua atrás; estes controles aproximam no
-          chanceler ou num ponto do minimapa e voltam ao mapa inteiro com um clique. */}
-      <div className="pointer-events-none absolute right-2 top-32 z-30 flex w-40 flex-col items-end gap-1">
-        <div className="pointer-events-auto flex gap-1">
+      {/* CÂMERA: dois modos principais, grandes e explícitos. LENTE desce no chanceler;
+          TEATRO abre o mapa inteiro com força e composição de cada setor. O minimapa
+          continua como atalho de navegação dentro do TEATRO. */}
+      <div className="pointer-events-none absolute right-2 top-32 z-30 flex w-44 flex-col items-end gap-1">
+        <div className="pointer-events-auto grid w-full grid-cols-2 overflow-hidden border border-border/80 bg-background/90 shadow-lg backdrop-blur-sm">
           <button
             type="button"
-            onClick={toggleFollowHero}
-            title={followHero ? "Voltar ao mapa inteiro" : "Aproximar e seguir o chanceler"}
+            onClick={() => chooseCameraMode("lente")}
+            disabled={!heroUnit}
+            aria-pressed={cameraMode === "lente"}
+            data-testid="camera-lente"
+            title={heroUnit ? "Close-up no chanceler" : "Chanceler não está em campo"}
             className={cn(
-              "border px-1.5 py-0.5 font-mono text-[9px] uppercase tracking-wider transition",
-              followHero
-                ? "border-primary bg-primary/15 text-primary"
-                : "border-border bg-background/85 text-muted-foreground hover:border-primary hover:text-primary",
+              "flex flex-col items-center gap-0.5 px-1.5 py-1.5 font-mono uppercase tracking-[0.14em] transition disabled:cursor-not-allowed disabled:opacity-35",
+              cameraMode === "lente"
+                ? "bg-primary text-primary-foreground"
+                : "text-muted-foreground hover:bg-primary/10 hover:text-primary",
             )}
           >
-            {followHero ? "Soltar" : "Seguir"}
+            <span className="text-[11px] font-bold">Lente</span>
+            <span className="text-[7px] tracking-[0.12em] opacity-75">Chanceler</span>
           </button>
           <button
             type="button"
-            onClick={() => {
-              setFollowHero(false);
-              setCameraFocus(null);
-            }}
-            title="Ver o teatro inteiro"
-            className="border border-border bg-background/85 px-1.5 py-0.5 font-mono text-[9px] uppercase tracking-wider text-muted-foreground transition hover:border-primary hover:text-primary"
+            onClick={() => chooseCameraMode("teatro")}
+            aria-pressed={cameraMode === "teatro"}
+            data-testid="camera-teatro"
+            title="Mapa inteiro com força e composição de cada setor"
+            className={cn(
+              "flex flex-col items-center gap-0.5 border-l border-border/70 px-1.5 py-1.5 font-mono uppercase tracking-[0.14em] transition",
+              cameraMode === "teatro"
+                ? "bg-primary text-primary-foreground"
+                : "text-muted-foreground hover:bg-primary/10 hover:text-primary",
+            )}
           >
-            Mapa
+            <span className="text-[11px] font-bold">Teatro</span>
+            <span className="text-[7px] tracking-[0.12em] opacity-75">Forças</span>
           </button>
         </div>
         <div className="pointer-events-auto hidden w-40 border border-border/70 bg-background/80 p-0.5 backdrop-blur-sm sm:block">
@@ -1839,7 +1896,7 @@ export function BattleArena({
             state={state}
             focus={cameraFocus}
             onFocus={(x, y) => {
-              setFollowHero(false);
+              chooseCameraMode("teatro");
               setCameraFocus({ x, y, zoom: 1.8 });
             }}
           />
@@ -1972,54 +2029,56 @@ export function BattleArena({
               transformStyle: "preserve-3d",
             }}
           >
-            <g>
-              {state.structures
-                .filter(
-                  (s) =>
-                    s.alive &&
-                    s.side === ally &&
-                    (s.kind === "base-principal" ||
-                      (s.kind === "base-avancada" && !s.underConstruction)),
-                )
-                .map((s) => {
-                  const n = baseLabels[s.id];
-                  const chosen = s.id === originId;
-                  return (
-                    <g key={s.id}>
-                      <circle
-                        cx={s.x}
-                        cy={s.y}
-                        r={s.radius + (chosen ? 1.4 : 0.8)}
-                        fill="none"
-                        stroke={chosen ? "var(--primary)" : ALLY}
-                        strokeWidth={chosen ? 0.7 : 0.45}
-                        opacity={chosen ? 1 : 0.8}
-                      />
-                      <circle
-                        cx={s.x}
-                        cy={s.y - s.radius - 2}
-                        r="2.1"
-                        fill={chosen ? "var(--primary)" : "oklch(0.14 0.01 120 / 0.9)"}
-                        stroke={chosen ? "var(--primary)" : ALLY}
-                        strokeWidth="0.35"
-                      />
-                      <text
-                        x={s.x}
-                        y={s.y - s.radius - 2}
-                        textAnchor="middle"
-                        dominantBaseline="central"
-                        fontSize="2.6"
-                        fontFamily="var(--font-mono)"
-                        fontWeight="700"
-                        fill={chosen ? "var(--primary-foreground)" : ALLY}
-                        transform={uprightText(cam, s.x, s.y - s.radius - 2)}
-                      >
-                        {n ?? "?"}
-                      </text>
-                    </g>
-                  );
-                })}
-            </g>
+            {!micro && (
+              <g>
+                {state.structures
+                  .filter(
+                    (s) =>
+                      s.alive &&
+                      s.side === ally &&
+                      (s.kind === "base-principal" ||
+                        (s.kind === "base-avancada" && !s.underConstruction)),
+                  )
+                  .map((s) => {
+                    const n = baseLabels[s.id];
+                    const chosen = s.id === originId;
+                    return (
+                      <g key={s.id}>
+                        <circle
+                          cx={s.x}
+                          cy={s.y}
+                          r={s.radius + (chosen ? 1.4 : 0.8)}
+                          fill="none"
+                          stroke={chosen ? "var(--primary)" : ALLY}
+                          strokeWidth={chosen ? 0.7 : 0.45}
+                          opacity={chosen ? 1 : 0.8}
+                        />
+                        <circle
+                          cx={s.x}
+                          cy={s.y - s.radius - 2}
+                          r="2.1"
+                          fill={chosen ? "var(--primary)" : "oklch(0.14 0.01 120 / 0.9)"}
+                          stroke={chosen ? "var(--primary)" : ALLY}
+                          strokeWidth="0.35"
+                        />
+                        <text
+                          x={s.x}
+                          y={s.y - s.radius - 2}
+                          textAnchor="middle"
+                          dominantBaseline="central"
+                          fontSize="2.6"
+                          fontFamily="var(--font-mono)"
+                          fontWeight="700"
+                          fill={chosen ? "var(--primary-foreground)" : ALLY}
+                          transform={uprightText(cam, s.x, s.y - s.radius - 2)}
+                        >
+                          {n ?? "?"}
+                        </text>
+                      </g>
+                    );
+                  })}
+              </g>
+            )}
           </svg>
         </div>
       )}
@@ -2349,9 +2408,11 @@ function NinhoGlyph({ s, color }: { s: Structure; color: string }) {
 function StructureGlyph({
   structure: s,
   cam,
+  showStatus = true,
 }: {
   structure: Structure;
   cam?: Pick<Camera, "rotateDeg" | "tiltDeg">;
+  showStatus?: boolean;
 }) {
   const color = sideColor(s.side);
   const hpPct = Math.max(0, s.hp / s.maxHp);
@@ -2410,21 +2471,25 @@ function StructureGlyph({
         </circle>
       )}
       {/* barra de vida */}
-      <rect
-        x={s.x - s.radius}
-        y={s.y - s.radius - 2.2}
-        width={s.radius * 2}
-        height="1.1"
-        fill="oklch(0 0 0 / 0.6)"
-      />
-      <rect
-        x={s.x - s.radius}
-        y={s.y - s.radius - 2.2}
-        width={s.radius * 2 * hpPct}
-        height="1.1"
-        fill={hpPct > 0.4 ? "var(--fact)" : "var(--enemy)"}
-      />
-      {s.underConstruction && (
+      {showStatus && (
+        <>
+          <rect
+            x={s.x - s.radius}
+            y={s.y - s.radius - 2.2}
+            width={s.radius * 2}
+            height="1.1"
+            fill="oklch(0 0 0 / 0.6)"
+          />
+          <rect
+            x={s.x - s.radius}
+            y={s.y - s.radius - 2.2}
+            width={s.radius * 2 * hpPct}
+            height="1.1"
+            fill={hpPct > 0.4 ? "var(--fact)" : "var(--enemy)"}
+          />
+        </>
+      )}
+      {showStatus && s.underConstruction && (
         <text
           x={s.x}
           y={s.y - s.radius - 3}
@@ -2966,6 +3031,7 @@ function TerritoryFlagTower({
   scale,
   id,
   force,
+  showForce = true,
 }: {
   x: number;
   y: number;
@@ -2973,6 +3039,7 @@ function TerritoryFlagTower({
   scale: number;
   id: string;
   force: number;
+  showForce?: boolean;
 }) {
   const wood = "oklch(0.42 0.055 62)";
   const woodDark = "oklch(0.28 0.04 58)";
@@ -3040,29 +3107,31 @@ function TerritoryFlagTower({
           <path d="M 0 -4.75 L 1.15 -4.5 L 1.0 -3.8 L 0 -3.6 Z" fill="oklch(1 0 0 / 0.22)" />
         </g>
         {/* NÚMERO DA BANDEIRA: a força somada das tropas estacionadas no território. */}
-        <g transform="translate(0 -6.15)" data-testid={`territory-force-${id}`}>
-          <rect
-            x={-1.85}
-            y={-0.95}
-            width={3.7}
-            height={1.9}
-            rx={0.2}
-            fill="oklch(0.1 0.01 80 / 0.92)"
-            stroke={color}
-            strokeWidth={0.14}
-          />
-          <text
-            x={0}
-            y={0.38}
-            textAnchor="middle"
-            fontSize={1.35}
-            fontFamily="var(--font-mono)"
-            fontWeight={700}
-            fill={color}
-          >
-            {formatForce(force)}
-          </text>
-        </g>
+        {showForce && (
+          <g transform="translate(0 -6.15)" data-testid={`territory-force-${id}`}>
+            <rect
+              x={-1.85}
+              y={-0.95}
+              width={3.7}
+              height={1.9}
+              rx={0.2}
+              fill="oklch(0.1 0.01 80 / 0.92)"
+              stroke={color}
+              strokeWidth={0.14}
+            />
+            <text
+              x={0}
+              y={0.38}
+              textAnchor="middle"
+              fontSize={1.35}
+              fontFamily="var(--font-mono)"
+              fontWeight={700}
+              fill={color}
+            >
+              {formatForce(force)}
+            </text>
+          </g>
+        )}
       </g>
     </g>
   );
@@ -3117,16 +3186,115 @@ function TerritoryFence({ t, color, breach }: { t: Territory; color: string; bre
   );
 }
 
+/** LEITURA MACRO: etiqueta de força e composição por setor. Mostra só os lados com
+ *  tropas dentro do raio (ou o dono, mesmo vazio) para o TEATRO não virar uma parede
+ *  de números repetidos. A composição usa a abreviação da carta (FUZ, AT, VBTP...). */
+function TerritoryMacroBadge({
+  territory: t,
+  state,
+  cam,
+}: {
+  territory: Territory;
+  state: BattleState;
+  cam?: Pick<Camera, "rotateDeg" | "tiltDeg">;
+}) {
+  const rows = (["blue", "red"] as Side[])
+    .map((side) => {
+      const units = state[side].units.filter(
+        (u) => u.alive && Math.hypot(u.x - t.x, u.y - t.y) <= t.radius + u.radius,
+      );
+      const force = units.reduce((sum, u) => sum + unitForce(u), 0);
+      const counts = new Map<string, number>();
+      for (const u of units) {
+        const short = militaryById(u.cardId)?.short ?? u.name;
+        counts.set(short, (counts.get(short) ?? 0) + 1);
+      }
+      const chips = [...counts.entries()]
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 4)
+        .map(([short, n]) => `${n} ${short}`)
+        .join(" · ");
+      return { side, units, force, chips };
+    })
+    .filter((r) => r.units.length > 0 || (t.owner !== "neutro" && t.owner === r.side));
+  if (!rows.length) return null;
+
+  const lines = rows.map((r) => ({
+    side: r.side,
+    text: `${r.side === "blue" ? "AZUL" : "VERM"} ${formatForce(r.force)}${r.chips ? ` · ${r.chips}` : " · SEM GUARNIÇÃO"}`,
+  }));
+  const width = Math.min(
+    44,
+    Math.max(16, Math.max(...lines.map((l) => l.text.length)) * 0.8 + 2.6),
+  );
+  const x = Math.max(
+    FIELD_MARGIN_X + width / 2 + 1,
+    Math.min(WORLD_W - FIELD_MARGIN_X - width / 2 - 1, t.x),
+  );
+  const y = Math.min(WORLD_H - FIELD_MARGIN_Y - 2.5, t.y + t.radius * 1.8);
+  const height = lines.length * 2.05 + 0.9;
+  return (
+    <g
+      data-testid={`territory-macro-${t.id}`}
+      pointerEvents="none"
+      transform={`translate(${x} ${y})`}
+    >
+      {/* `uprightText` compensa o giro/inclinação em torno de (0,0) porque o grupo já
+          foi transladado para o ponto do setor. */}
+      <g transform={uprightText(cam, 0, 0)}>
+        <rect
+          x={-width / 2}
+          y={-1.1}
+          width={width}
+          height={height}
+          rx="0.45"
+          fill="oklch(0.07 0.008 80 / 0.94)"
+          stroke="oklch(0.7 0.02 85 / 0.5)"
+          strokeWidth="0.14"
+        />
+        {lines.map((line, i) => (
+          <g key={line.side}>
+            <rect
+              x={-width / 2 + 0.35}
+              y={-0.45 + i * 2.05}
+              width="0.45"
+              height="1.55"
+              rx="0.18"
+              fill={sideColor(line.side)}
+            />
+            <text
+              x={-width / 2 + 1.1}
+              y={0.65 + i * 2.05}
+              fontSize="1.35"
+              fontFamily="var(--font-mono)"
+              fontWeight={700}
+              fill={sideColor(line.side)}
+              letterSpacing="0.01em"
+              stroke="oklch(0 0 0 / 0.65)"
+              strokeWidth="0.22"
+              paintOrder="stroke"
+            >
+              {line.text}
+            </text>
+          </g>
+        ))}
+      </g>
+    </g>
+  );
+}
+
 function TerritoryGlyph({
   territory: t,
   region,
   cam,
   force,
+  showLabels = true,
 }: {
   territory: Territory;
   region: Polygon;
   cam?: Pick<Camera, "rotateDeg" | "tiltDeg">;
   force: number;
+  showLabels?: boolean;
 }) {
   const owned = t.owner !== "neutro";
   const color = owned ? sideColor(t.owner as Side) : "oklch(0.74 0.025 85)";
@@ -3296,25 +3464,27 @@ function TerritoryGlyph({
                   ))}
                 </g>
               )}
-              <text
-                x={t.x}
-                y={t.y + t.radius * 0.98}
-                textAnchor="middle"
-                fontSize="1.15"
-                fontFamily="var(--font-mono)"
-                fill={owned ? color : "oklch(0.86 0.02 85)"}
-                opacity={0.95}
-                fontWeight={700}
-                letterSpacing="0.05em"
-                stroke="oklch(0 0 0 / 0.7)"
-                strokeWidth="0.38"
-                paintOrder="stroke"
-                strokeLinejoin="round"
-                transform={uprightText(cam, t.x, t.y + t.radius * 0.98)}
-              >
-                VILAREJO · {card.short}
-              </text>
-              {owned && (
+              {showLabels && (
+                <text
+                  x={t.x}
+                  y={t.y + t.radius * 0.98}
+                  textAnchor="middle"
+                  fontSize="1.15"
+                  fontFamily="var(--font-mono)"
+                  fill={owned ? color : "oklch(0.86 0.02 85)"}
+                  opacity={0.95}
+                  fontWeight={700}
+                  letterSpacing="0.05em"
+                  stroke="oklch(0 0 0 / 0.7)"
+                  strokeWidth="0.38"
+                  paintOrder="stroke"
+                  strokeLinejoin="round"
+                  transform={uprightText(cam, t.x, t.y + t.radius * 0.98)}
+                >
+                  VILAREJO · {card.short}
+                </text>
+              )}
+              {showLabels && owned && (
                 <>
                   <rect
                     x={t.x - barW / 2}
@@ -3348,6 +3518,7 @@ function TerritoryGlyph({
           color={color}
           scale={Math.max(0.8, Math.min(1.3, t.radius / 7))}
           force={force}
+          showForce={showLabels}
         />
       )}
       {/* anel de progresso de captura */}
@@ -3364,7 +3535,7 @@ function TerritoryGlyph({
           transform={`rotate(-90 ${t.x} ${t.y})`}
         />
       )}
-      {contested && (
+      {showLabels && contested && (
         <text
           x={t.x}
           y={t.y - t.radius - 0.9}
@@ -3385,38 +3556,39 @@ function TerritoryGlyph({
       {/* NOME do território: ACIMA do marcador central (o nome do ponto de controle
           fica ABAIXO do dele, então os dois nunca se sobrepõem), preso dentro da área
           de manobra e com halo escuro para ler sobre qualquer terreno. */}
-      {(() => {
-        const half = Math.min(t.name.length * 0.58, 17);
-        // O nome fica preso ao MARCADOR (não ao centroide do polígono): perto da borda
-        // a célula de Voronoi é grande e o centroide cai longe, jogando o texto em cima
-        // da base vizinha. Deslocamento fixo acima do marcador limpa a arte da base.
-        const lx = Math.max(
-          FIELD_MARGIN_X + half + 1,
-          Math.min(WORLD_W - FIELD_MARGIN_X - half - 1, t.x),
-        );
-        const ly = Math.max(FIELD_MARGIN_Y + 2, t.y - Math.max(t.radius * 2.6, 14));
-        return (
-          <text
-            x={lx}
-            y={ly}
-            textAnchor="middle"
-            fontSize="1.55"
-            letterSpacing="0.07em"
-            fontFamily="var(--font-mono)"
-            fill={owned ? color : "oklch(1 0 0)"}
-            opacity={owned ? 0.92 : 0.62}
-            fontWeight={600}
-            stroke="oklch(0 0 0 / 0.72)"
-            strokeWidth="0.5"
-            paintOrder="stroke"
-            strokeLinejoin="round"
-            transform={uprightText(cam, lx, ly)}
-          >
-            {t.name.toUpperCase()}
-          </text>
-        );
-      })()}
-      {!owned && (t.progress.blue > 0 || t.progress.red > 0) && (
+      {showLabels &&
+        (() => {
+          const half = Math.min(t.name.length * 0.58, 17);
+          // O nome fica preso ao MARCADOR (não ao centroide do polígono): perto da borda
+          // a célula de Voronoi é grande e o centroide cai longe, jogando o texto em cima
+          // da base vizinha. Deslocamento fixo acima do marcador limpa a arte da base.
+          const lx = Math.max(
+            FIELD_MARGIN_X + half + 1,
+            Math.min(WORLD_W - FIELD_MARGIN_X - half - 1, t.x),
+          );
+          const ly = Math.max(FIELD_MARGIN_Y + 2, t.y - Math.max(t.radius * 2.6, 14));
+          return (
+            <text
+              x={lx}
+              y={ly}
+              textAnchor="middle"
+              fontSize="1.55"
+              letterSpacing="0.07em"
+              fontFamily="var(--font-mono)"
+              fill={owned ? color : "oklch(1 0 0)"}
+              opacity={owned ? 0.92 : 0.62}
+              fontWeight={600}
+              stroke="oklch(0 0 0 / 0.72)"
+              strokeWidth="0.5"
+              paintOrder="stroke"
+              strokeLinejoin="round"
+              transform={uprightText(cam, lx, ly)}
+            >
+              {t.name.toUpperCase()}
+            </text>
+          );
+        })()}
+      {showLabels && !owned && (t.progress.blue > 0 || t.progress.red > 0) && (
         <>
           <rect
             x={t.x - t.radius}
@@ -3656,6 +3828,7 @@ function UnitGlyph({
       data-unit={unit.id}
       data-model={unit.model}
       data-side={unit.side}
+      data-hero={unit.hero ? "true" : undefined}
     >
       {/* RASTRO DE ESTEIRA: par de linhas atrás do veículo, na direção contrária à mira.
           Só nos blindados/artilharia rebocados — infantaria não deixa rastro. */}

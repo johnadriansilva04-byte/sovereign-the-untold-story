@@ -278,7 +278,7 @@ export function cameraFor(
   const cy = visTop + visH / 2;
   // FOCO: o ponto do mundo que fica no centro do palco. Sem foco, o centro do mapa;
   // com zoom > 1 (seguir o chanceler / clique no minimapa), a câmera aproxima.
-  const zoom = Math.max(1, Math.min(3, focus?.zoom ?? 1));
+  const zoom = Math.max(1, Math.min(4.5, focus?.zoom ?? 1));
   const fx = focus?.x ?? WORLD_W / 2;
   const fy = focus?.y ?? WORLD_H / 2;
   // Escala-base unitária: a matriz afim mapeia o campo centrado no FOCO.
