@@ -196,15 +196,15 @@ describe("PvP online: núcleo", () => {
     }
   });
 
-  it("os dois assentos acompanham o MESMO chanceler", () => {
-    // Cada cliente monta a config com a mesma semente; o chanceler é de um dos lados e
-    // o HUD só muda a etiqueta ("seu" × "inimigo"). Sem isso o convidado via o próprio
-    // chanceler no lugar do chanceler do host.
+  it("cada assento acompanha o PRÓPRIO chanceler", () => {
+    // Cada cliente monta a config com a mesma semente; os dois lados têm chanceler, e o
+    // HUD local destaca o seu (host = azul, convidado = vermelho).
     for (const seed of [1234, 1235, 777, 4096]) {
       const cfg = buildLiveConfig({ seed, terrain: "Campo aberto", host: HOST, guest: GUEST });
       const state = createBattle(cfg);
-      expect(trackedChancellorSide(state, "blue")).toBe(trackedChancellorSide(state, "red"));
-      expect(trackedChancellorSide(state, "blue")).toBe(cfg.heroSetup![0]!.side);
+      expect(cfg.heroSetup?.map((h) => h.side).sort()).toEqual(["blue", "red"]);
+      expect(trackedChancellorSide(state, "blue")).toBe("blue");
+      expect(trackedChancellorSide(state, "red")).toBe("red");
     }
   });
 });

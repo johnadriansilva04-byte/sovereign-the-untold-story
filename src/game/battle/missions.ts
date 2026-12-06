@@ -1407,22 +1407,21 @@ export interface BuildBattleOptions {
   hero?: ChancellorLoadout;
 }
 
-// MODO do chanceler da missão. Cada batalha tem UM único chanceler em campo: o NOSSO
-// ("defender") ou o ADVERSÁRIO ("capturar"). A missão pode declarar o modo; sem declaração,
-// ele ALTERNA pela posição na lista (par = defender o nosso, ímpar = capturar o deles),
-// para que a guerra alterne entre proteger e caçar chefes de Estado.
+// MODO do chanceler da missão. Toda batalha tem os DOIS chanceleres em campo: o nosso
+// ("defender") e o adversário ("capturar"). O modo só define qual deles o HUD destaca
+// como objetivo principal; a partida termina quando QUALQUER um dos dois cai. A missão
+// pode declarar o modo; sem declaração, ele alterna pela posição na lista.
 export function chancellorModeFor(mission: MissionDef): ChancellorMode {
   if (mission.chancellor) return mission.chancellor;
   const idx = missions.findIndex((m) => m.id === mission.id);
   return idx >= 0 && idx % 2 === 1 ? "capturar" : "defender";
 }
 
-// Posiciona o ÚNICO chanceler da batalha conforme o modo. O posto de comando fica
-// RECUADO no fundo da própria base (abrigado pela defesa): no modo "defender" é o nosso,
-// que precisamos proteger; no modo "capturar" é o adversário, e tomá-lo exige uma
-// ofensiva real até o fundo do território inimigo.
+// Posiciona os DOIS chanceleres. Cada posto de comando fica RECUADO no fundo da própria
+// base, abrigado pela defesa: o jogador protege o seu e precisa de uma ofensiva real
+// até o fundo do território inimigo para neutralizar o outro. Os dois heróis aceleram a
+// partida (um deles cai, a guerra acaba) e nenhum lado começa sem comandante.
 function heroSetupFor(mission: MissionDef, arena: Arena): HeroSetup[] {
-  const mode = chancellorModeFor(mission);
   const baseOf = (side: Side): { x: number; y: number; r: number } => {
     const b = arena.structures.find((s) => s.side === side && s.kind === "base-principal");
     return b ? { x: b.x, y: b.y, r: b.radius } : { ...HOME_POINT[side], r: 9 };
@@ -1437,12 +1436,12 @@ function heroSetupFor(mission: MissionDef, arena: Arena): HeroSetup[] {
     const len = Math.hypot(dx, dy) || 1;
     return { x: base.x + (dx / len) * base.r * 0.5, y: base.y + (dy / len) * base.r * 0.5 };
   };
-  if (mode === "capturar") {
-    const post = rearPost(redBase, blueBase);
-    return [{ side: "red", status: "livre", x: post.x, y: post.y }];
-  }
-  const post = rearPost(blueBase, redBase);
-  return [{ side: "blue", status: "livre", x: post.x, y: post.y }];
+  const bluePost = rearPost(blueBase, redBase);
+  const redPost = rearPost(redBase, blueBase);
+  return [
+    { side: "blue", status: "livre", x: bluePost.x, y: bluePost.y },
+    { side: "red", status: "livre", x: redPost.x, y: redPost.y },
+  ];
 }
 
 export function buildBattleConfig(opts: BuildBattleOptions): BattleConfig {

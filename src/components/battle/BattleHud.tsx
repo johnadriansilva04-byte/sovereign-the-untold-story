@@ -1,7 +1,8 @@
 import { cn } from "@/lib/utils";
 import { NationFlag } from "./NationFlag";
+import { cardById, cardIcon } from "@/game/battle/catalog";
 import { formatForce, unitForce } from "@/game/battle/force";
-import { MEN_PER_UNIT } from "@/game/battle/troops";
+import { MEN_PER_UNIT, predatorOf, preyOf, signatureOf } from "@/game/battle/troops";
 import type { BattleUnit, Card, Order, SideState, Structure } from "@/game/battle/types";
 
 const CATEGORY_TONE: Record<string, string> = {
@@ -42,6 +43,16 @@ const CATEGORY_BG: Record<string, string> = {
   apoio: "from-fiction/25",
 };
 
+// Faixa inferior da carta: a cor da categoria fica visível mesmo com a carta apagada.
+const CATEGORY_BAR: Record<string, string> = {
+  infantaria: "bg-fact",
+  blindado: "bg-primary",
+  artilharia: "bg-doc",
+  defesa: "bg-ally",
+  reconhecimento: "bg-ai",
+  apoio: "bg-fiction",
+};
+
 // Barra de Sov: recurso FINITO de guerra. Sem renda passiva — só bases avançadas
 // pagam (lote a cada 45 s) e abates devolvem o valor do alvo + 50%. Quando zera e o
 // lado não tem mais tropas nem renda, ele quebra e a guerra acaba.
@@ -63,6 +74,7 @@ export function CommandBar({
   align?: "left" | "right";
   force?: number;
 }) {
+  const troopMode = side.troopCap > 0;
   const pct = (side.command / side.commandMax) * 100;
   const low = pct <= 20;
   // Efetivo em soldados: é o limite real da guerra. Território dá posição, nunca gente.
@@ -73,24 +85,28 @@ export function CommandBar({
   return (
     <div className={cn("flex items-center gap-3", right && "flex-row-reverse")}>
       <div className={compact ? "w-36 sm:w-52" : "w-40"}>
-        <div className="mb-1 flex justify-between font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
-          <span className="flex items-center gap-1">
-            <NationFlag flag={side.flag} />
-            Sov
-          </span>
-          <span className={cn("tabular-nums", low ? "text-destructive" : "text-primary")}>
-            {Math.floor(side.command)} / {side.commandMax}
-          </span>
-        </div>
-        <div className="h-2.5 w-full border border-border bg-muted">
-          <div
-            className={cn(
-              "h-full transition-[width] duration-100",
-              low ? "bg-destructive" : "bg-primary",
-            )}
-            style={{ width: `${Math.min(100, pct)}%` }}
-          />
-        </div>
+        {!troopMode && (
+          <>
+            <div className="mb-1 flex justify-between font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+              <span className="flex items-center gap-1">
+                <NationFlag flag={side.flag} />
+                Sov
+              </span>
+              <span className={cn("tabular-nums", low ? "text-destructive" : "text-primary")}>
+                {Math.floor(side.command)} / {side.commandMax}
+              </span>
+            </div>
+            <div className="h-2.5 w-full border border-border bg-muted">
+              <div
+                className={cn(
+                  "h-full transition-[width] duration-100",
+                  low ? "bg-destructive" : "bg-primary",
+                )}
+                style={{ width: `${Math.min(100, pct)}%` }}
+              />
+            </div>
+          </>
+        )}
         {troops !== null && (
           <div className="mt-1">
             <div className="flex justify-between font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
@@ -119,7 +135,7 @@ export function CommandBar({
           </div>
         )}
       </div>
-      {side.income > 0 && (
+      {!troopMode && side.income > 0 && (
         <span className="hidden font-mono text-[10px] text-primary sm:inline">
           +{Math.round(side.income * 45)}/45s
         </span>
@@ -139,12 +155,124 @@ interface HandBarProps {
   onAdd: (cardId: string) => void;
   onRemove: (cardId: string) => void;
   onHover: (card: Card | null) => void;
+  troopMode?: boolean;
 }
 
 // Teclas de atalho das cartas equipadas (PC). A carta na posição i usa KEYS[i]; a
 // associação é FIXA na partida (o baralho não rotaciona), então a tecla nunca troca
 // de carta no meio do combate.
 export const CARD_KEYS = ["Z", "X", "C", "V", "B", "N", "M", "L"] as const;
+
+// FICHA DA CARTA: o painel que abre ao passar o mouse/tocar. Mostra o que a peça É
+// (ícone, categoria, composição), o que ela FAZ (papel, habilidade, contra-ataque) e o
+// que ela CUSTA (Sov + homens). Sem isso o jogador só via um nome curto no baralho.
+export function CardDetail({
+  card,
+  cost,
+  troopMode = false,
+}: {
+  card: Card;
+  cost: number;
+  troopMode?: boolean;
+}) {
+  const men = menForCard(card);
+  const military = card.kind === "militar";
+  const squad = military ? card.squad : undefined;
+  const producerNames =
+    military && card.producer
+      ? card.producer.map((p) => {
+          const c = cardById(p.cardId);
+          return `${c.name} (${p.buildTime}s)`;
+        })
+      : [];
+  const signature = signatureOf(card);
+  return (
+    <div
+      data-testid="card-detail"
+      className="flex items-stretch gap-2 border border-primary/45 bg-gradient-to-r from-primary/15 via-background to-background p-1.5 shadow-brass"
+    >
+      <div className="flex w-11 shrink-0 flex-col items-center justify-center gap-0.5 border border-primary/35 bg-primary/10">
+        <span className="text-xl leading-none" aria-hidden>
+          {cardIcon(card)}
+        </span>
+        <span className="font-mono text-[8px] font-black uppercase tracking-wider text-primary">
+          {card.short}
+        </span>
+      </div>
+      <div className="min-w-0 flex-1">
+        <div className="flex flex-wrap items-center gap-1">
+          <span className="font-display text-xs font-bold uppercase leading-none">{card.name}</span>
+          <span
+            className={cn(
+              "border px-1 font-mono text-[8px] uppercase tracking-wider",
+              CATEGORY_TONE[card.category] ?? "border-border",
+            )}
+          >
+            {CATEGORY_LABEL[card.category] ?? card.category}
+          </span>
+          {squad && (
+            <span className="border border-border px-1 font-mono text-[8px] uppercase text-muted-foreground">
+              pelotão ×{squad.base}–{squad.max}
+            </span>
+          )}
+          {military && card.builder && (
+            <span className="border border-fact/60 px-1 font-mono text-[8px] uppercase text-fact">
+              engenheiro · constrói
+            </span>
+          )}
+          {military && !card.builder && (
+            <span className="border border-fact/60 px-1 font-mono text-[8px] uppercase text-fact">
+              + engenheiro líder
+            </span>
+          )}
+          {military && card.producer && (
+            <span className="border border-doc/60 px-1 font-mono text-[8px] uppercase text-doc">
+              canteiro · fabrica
+            </span>
+          )}
+          {military && card.hero && (
+            <span className="border border-destructive/60 px-1 font-mono text-[8px] uppercase text-destructive">
+              chanceler
+            </span>
+          )}
+        </div>
+        <p className="line-clamp-1 text-[10px] leading-tight text-muted-foreground">{card.role}</p>
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[9px] uppercase tracking-wide">
+          {military ? (
+            <>
+              <span className="text-foreground">HP {card.hp}</span>
+              <span className="text-foreground">DANO {card.dmg}</span>
+              <span className="text-muted-foreground">ALC {card.range}</span>
+              <span className="text-fact">vence {preyOf(card.category)}</span>
+              <span className="text-destructive">teme {predatorOf(card.category)}</span>
+            </>
+          ) : (
+            <span className="text-doc">
+              {card.ability.replace(/_/g, " ")}
+              {card.duration ? ` · ${card.duration}s` : ""}
+            </span>
+          )}
+          {signature.active && (
+            <span className="text-primary">assinatura: {signature.active.name}</span>
+          )}
+        </div>
+        {producerNames.length > 0 && (
+          <div className="line-clamp-1 font-mono text-[8px] uppercase tracking-wide text-muted-foreground">
+            produz: {producerNames.join(" · ")}
+          </div>
+        )}
+      </div>
+      <div className="flex shrink-0 flex-col items-end justify-between">
+        {!troopMode && (
+          <span className="bg-primary px-1.5 py-0.5 font-mono text-sm font-black leading-none text-primary-foreground">
+            {cost}
+          </span>
+        )}
+        <span className="font-mono text-[9px] uppercase text-muted-foreground">{men}h</span>
+      </div>
+    </div>
+  );
+}
 
 export function HandBar({
   side,
@@ -155,104 +283,145 @@ export function HandBar({
   onAdd,
   onRemove,
   onHover,
+  troopMode = false,
 }: HandBarProps) {
   const remaining = side.command - spent;
+  const readyCount = side.deck.hand.filter((h) => h.ready !== false).length;
+  const cooling = side.deck.hand.filter((h) => h.ready === false);
+  const nextReady = cooling.length ? Math.min(...cooling.map((h) => h.readyIn ?? 0)) : 0;
   return (
-    <div className="flex items-stretch gap-2">
-      <div className="flex flex-1 gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-        {side.deck.hand.map((h, slot) => {
-          const card = cardMeta(h.cardId);
-          const cost = costOf(h.cardId);
-          const count = counts[h.cardId] ?? 0;
-          const affordable = remaining >= cost;
-          const ready = h.ready !== false;
-          const readyIn = h.readyIn ?? 0;
-          const key = CARD_KEYS[slot];
-          return (
-            <button
-              // Posição FIXA por slot: o baralho é equipado antes da partida e NÃO
-              // rotaciona — a carta nunca troca de lugar nem de tecla no combate.
-              key={slot}
-              disabled={!ready}
-              draggable={ready}
-              onDragStart={(e) => {
-                e.dataTransfer.setData("text/card-id", h.cardId);
-                e.dataTransfer.effectAllowed = "copy";
-              }}
-              title={`${card.name} · ${cost} Sov · ${menForCard(card)}h — arraste para o mapa ou clique para somar`}
-              onClick={() => onAdd(h.cardId)}
-              onContextMenu={(e) => {
-                e.preventDefault();
-                onRemove(h.cardId);
-              }}
-              onMouseEnter={() => onHover(card)}
-              onMouseLeave={() => onHover(null)}
-              className={cn(
-                "relative flex min-w-[74px] flex-1 flex-col items-start justify-between gap-0.5 overflow-hidden border bg-gradient-to-b to-transparent px-1.5 py-1 text-left transition",
-                ready && "cursor-grab active:cursor-grabbing",
-                CATEGORY_BG[card.category] ?? "from-card",
-                count > 0
-                  ? "-translate-y-0.5 border-primary shadow-brass"
-                  : "border-border hover:border-primary/60",
-                (!affordable && count === 0) || !ready ? "opacity-45" : undefined,
-              )}
-            >
-              {!ready && (
-                // Recarga: a carta usada some por alguns segundos. A barra desce de
-                // baixo para cima até liberar a carta de novo (posição nunca muda).
-                <span
-                  className="absolute inset-x-0 bottom-0 bg-foreground/25"
-                  style={{ height: `${Math.min(100, readyIn * 12)}%` }}
-                  aria-hidden
-                />
-              )}
-              <span className="flex w-full items-center justify-between gap-1">
-                <span className="flex items-center gap-1">
-                  <span className="hidden h-4 min-w-4 items-center justify-center border border-border px-0.5 font-mono text-[9px] font-bold text-muted-foreground sm:flex">
-                    {key}
-                  </span>
-                  {count > 0 && (
-                    <span className="flex h-5 min-w-5 items-center justify-center bg-primary px-1 font-mono text-[11px] font-black text-primary-foreground">
-                      {count}
-                    </span>
-                  )}
-                </span>
-                <span className="flex items-center gap-1">
-                  {/* Homens que a carta consome: o limite real é o efetivo, não o Sov. */}
-                  <span
-                    className="border border-border px-1 font-mono text-[9px] font-bold text-muted-foreground"
-                    title={`${menForCard(card)} soldados de efetivo`}
-                  >
-                    {menForCard(card)}h
-                  </span>
-                  <span
-                    className={cn(
-                      "flex h-5 w-5 items-center justify-center font-mono text-[11px] font-bold",
-                      affordable && ready
-                        ? "bg-primary text-primary-foreground"
-                        : "bg-muted text-muted-foreground",
-                    )}
-                  >
-                    {cost}
-                  </span>
-                </span>
-              </span>
-              <span className="line-clamp-1 font-display text-[11px] font-bold uppercase leading-tight">
-                {card.name}
-              </span>
-              <span
+    <div className="flex flex-col gap-1">
+      {/* LIMITE DA MÃO: quantas cartas estão prontas agora e quando a próxima libera. */}
+      <div
+        data-testid="hand-status"
+        className="flex items-center justify-between gap-2 font-mono text-[8px] uppercase tracking-wider text-muted-foreground"
+      >
+        <span>
+          Mão{" "}
+          <span className="font-bold text-primary">
+            {readyCount}/{side.deck.hand.length}
+          </span>{" "}
+          prontas
+        </span>
+        <span className={cooling.length ? "text-muted-foreground" : "text-fact"}>
+          {cooling.length ? `Próxima em ${Math.ceil(nextReady)}s` : "Todas prontas"}
+        </span>
+      </div>
+      <div className="flex items-stretch gap-2">
+        <div className="flex flex-1 gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          {side.deck.hand.map((h, slot) => {
+            const card = cardMeta(h.cardId);
+            const cost = costOf(h.cardId);
+            const count = counts[h.cardId] ?? 0;
+            const affordable = troopMode || remaining >= cost;
+            const ready = h.ready !== false;
+            const readyIn = h.readyIn ?? 0;
+            const key = CARD_KEYS[slot];
+            return (
+              <button
+                // Posição FIXA por slot: o baralho é equipado antes da partida e NÃO
+                // rotaciona — a carta nunca troca de lugar nem de tecla no combate.
+                key={slot}
+                disabled={!ready}
+                draggable={ready}
+                onDragStart={(e) => {
+                  e.dataTransfer.setData("text/card-id", h.cardId);
+                  e.dataTransfer.effectAllowed = "copy";
+                }}
+                title={`${card.name} · ${menForCard(card)}h${troopMode ? "" : ` · ${cost} Sov`} — ${card.role} · arraste para o mapa ou clique para somar`}
+                aria-label={`${card.name}: ${card.role}`}
+                aria-pressed={count > 0}
+                onClick={() => onAdd(h.cardId)}
+                onFocus={() => onHover(card)}
+                onPointerEnter={() => onHover(card)}
+                onPointerLeave={() => onHover(null)}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  onRemove(h.cardId);
+                }}
                 className={cn(
-                  "border px-1 font-mono text-[8px] uppercase tracking-wider",
-                  CATEGORY_TONE[card.category] ?? "border-border",
+                  "group relative flex min-w-[84px] flex-1 flex-col items-start justify-between gap-0.5 overflow-hidden border bg-gradient-to-b to-transparent px-1.5 py-1 text-left transition",
+                  ready && "cursor-grab active:cursor-grabbing",
+                  CATEGORY_BG[card.category] ?? "from-card",
+                  count > 0
+                    ? "-translate-y-0.5 border-primary shadow-brass ring-1 ring-primary/50"
+                    : "border-border hover:border-primary/60",
+                  (!affordable && count === 0) || !ready ? "opacity-45" : undefined,
                 )}
               >
-                {!ready
-                  ? `recarga ${readyIn.toFixed(0)}s`
-                  : (CATEGORY_LABEL[card.category] ?? card.category)}
-              </span>
-            </button>
-          );
-        })}
+                {!ready && (
+                  // Recarga: a carta usada some por alguns segundos. A barra desce de
+                  // baixo para cima até liberar a carta de novo (posição nunca muda).
+                  <span
+                    className="absolute inset-x-0 bottom-0 bg-foreground/25"
+                    style={{ height: `${Math.min(100, readyIn * 12)}%` }}
+                    aria-hidden
+                  />
+                )}
+                <span className="flex w-full items-center justify-between gap-1">
+                  <span className="flex items-center gap-1">
+                    <span className="hidden h-4 min-w-4 items-center justify-center border border-border px-0.5 font-mono text-[9px] font-bold text-muted-foreground sm:flex">
+                      {key}
+                    </span>
+                    {count > 0 && (
+                      <span className="flex h-5 min-w-5 items-center justify-center bg-primary px-1 font-mono text-[11px] font-black text-primary-foreground">
+                        {count}
+                      </span>
+                    )}
+                  </span>
+                  <span className="flex items-center gap-1">
+                    {/* Homens que a carta consome: o limite real é o efetivo, não o Sov. */}
+                    <span
+                      className="border border-border px-1 font-mono text-[9px] font-bold text-muted-foreground"
+                      title={`${menForCard(card)} soldados de efetivo`}
+                    >
+                      {menForCard(card)}h
+                    </span>
+                    {!troopMode && (
+                      <span
+                        className={cn(
+                          "flex h-5 w-5 items-center justify-center font-mono text-[11px] font-bold",
+                          affordable && ready
+                            ? "bg-primary text-primary-foreground"
+                            : "bg-muted text-muted-foreground",
+                        )}
+                      >
+                        {cost}
+                      </span>
+                    )}
+                  </span>
+                </span>
+                <span className="flex w-full items-center gap-1">
+                  <span className="text-sm leading-none" aria-hidden>
+                    {cardIcon(card)}
+                  </span>
+                  <span className="line-clamp-1 font-display text-[11px] font-bold uppercase leading-tight">
+                    {card.name}
+                  </span>
+                </span>
+                <span
+                  className={cn(
+                    "border px-1 font-mono text-[8px] uppercase tracking-wider",
+                    CATEGORY_TONE[card.category] ?? "border-border",
+                  )}
+                >
+                  {!ready
+                    ? `recarga ${readyIn.toFixed(0)}s`
+                    : `${CATEGORY_LABEL[card.category] ?? card.category}${
+                        card.kind === "militar" && !card.builder ? " · +ENG" : ""
+                      }`}
+                </span>
+                <span
+                  className={cn(
+                    "absolute inset-x-0 bottom-0 h-0.5",
+                    CATEGORY_BAR[card.category] ?? "bg-border",
+                  )}
+                  aria-hidden
+                />
+              </button>
+            );
+          })}
+        </div>
       </div>
     </div>
   );
@@ -265,6 +434,10 @@ export function OrderBar({
   activeOrder,
   captureTarget,
   onCapture,
+  canBuild,
+  onBuild,
+  hasTanks,
+  onPostTanks,
 }: {
   onOrder: (o: Order) => void;
   hasSelection: boolean;
@@ -276,6 +449,12 @@ export function OrderBar({
    *  nova). Quando existe, o botão CAPTURAR aparece e manda a tropa selecionada prender. */
   captureTarget?: { id: string; name: string } | null;
   onCapture?: (targetUnitId: string) => void;
+  /** Engenheiro selecionado: mostra o comando de erguer base no canteiro mais próximo. */
+  canBuild?: boolean;
+  onBuild?: () => void;
+  /** Blindados na seleção: manda cada um guarnecer o ponto de controle mais próximo. */
+  hasTanks?: boolean;
+  onPostTanks?: () => void;
 }) {
   const orders: { o: Order; label: string; icon: string; hint: string }[] = [
     { o: "avancar", label: "Avançar", icon: "▲", hint: "Marcha para o objetivo e ataca" },
@@ -312,6 +491,34 @@ export function OrderBar({
             </button>
           );
         })}
+        {canBuild && onBuild && (
+          <button
+            type="button"
+            data-testid="order-build"
+            onClick={onBuild}
+            title="Engenheiro ergue uma base avançada no canteiro aliado mais próximo"
+            className="flex min-h-9 items-center gap-1.5 border border-fact px-3 py-1.5 font-mono text-[11px] uppercase tracking-wider text-fact transition hover:bg-fact/15 active:scale-95"
+          >
+            <span aria-hidden className="text-[10px] leading-none">
+              ⛏
+            </span>
+            Construir base
+          </button>
+        )}
+        {hasTanks && onPostTanks && (
+          <button
+            type="button"
+            data-testid="order-post-tanks"
+            onClick={onPostTanks}
+            title="Blindados avançam para o ponto de controle mais próximo"
+            className="flex min-h-9 items-center gap-1.5 border border-primary px-3 py-1.5 font-mono text-[11px] uppercase tracking-wider text-primary transition hover:bg-primary/15 active:scale-95"
+          >
+            <span aria-hidden className="text-[10px] leading-none">
+              ▣
+            </span>
+            Blindados ao ponto
+          </button>
+        )}
         {captureTarget && onCapture && (
           <button
             type="button"
@@ -342,6 +549,7 @@ interface OperationBarProps {
   spent: number;
   command: number;
   onClear: () => void;
+  troopMode?: boolean;
 }
 
 // Barra de comando da OPERAÇÃO (mobile e PC): mostra a base de origem (toque ou tecla
@@ -356,6 +564,7 @@ export function OperationBar({
   spent,
   command,
   onClear,
+  troopMode = false,
 }: OperationBarProps) {
   const active = totalUnits > 0;
   return (
@@ -387,7 +596,8 @@ export function OperationBar({
       <span className="ml-auto flex items-center gap-2">
         {active ? (
           <span className="animate-pulse border border-primary bg-primary/10 px-2 py-0.5 font-mono text-[10px] uppercase tracking-wider text-primary">
-            Toque no mapa para enviar · {totalUnits} un · {spent}/{Math.round(command)} sov
+            Toque no mapa para enviar · {totalUnits} un
+            {troopMode ? "" : ` · ${spent}/${Math.round(command)} sov`}
           </span>
         ) : (
           <span className="border border-border px-2 py-0.5 font-mono text-[10px] uppercase tracking-wider text-muted-foreground">

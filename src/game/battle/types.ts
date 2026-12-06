@@ -149,6 +149,8 @@ export interface MilitaryCard {
   builder?: boolean;
   // produção territorial: unidades que este engenheiro fabrica em território aliado
   producer?: ProducerEntry[];
+  // TIPO DE FÁBRICA: cada engenheiro levanta/opera só a sua linha.
+  factoryType?: FactoryType;
   // alvos preferenciais (IA) — ex.: antitanque prioriza blindados
   priority?: UnitCategory[];
   // CICLO DE CONTRAPESOS: multiplicadores de dano contra cada categoria inimiga.
@@ -403,6 +405,8 @@ export interface DoctrineModifier {
 // Estado da batalha
 // ---------------------------------------------------------------------------
 
+export type FactoryType = "infantaria" | "artilharia" | "blindado" | "aereo" | "apoio";
+
 export interface BattleUnit {
   id: string;
   side: Side;
@@ -467,9 +471,24 @@ export interface BattleUnit {
   prodTerritoryId?: string;
   prodCardId?: string; // carta em produção agora
   prodProgress?: number; // segundos de obra decorridos
+  /** FÁBRICA EM CICLO: ao esvaziar a fila, ela recomeça do template. */
+  prodRepeat?: boolean;
+  prodTemplate?: string[];
+  /** TIPO DA FÁBRICA: cada engenheiro levanta UMA fábrica (fuzileiros, canhões,
+   *  blindados ou aéreos). Outro engenheiro no mesmo campo levanta outra. */
+  factoryType?: FactoryType;
+  /** Obra da fábrica: 0-100. Só depois de pronta a linha começa a produzir. */
+  factoryBuildProgress?: number;
+  factoryBuildTime?: number;
   /** GUARNIÇÃO AUTOMÁTICA: instalação pesada que a peça recém-produzida vai tripular.
    *  Some quando o jogador dá uma ordem explícita (a ordem vence a guarnição). */
   garrisonStructureId?: string;
+  /** BLINDADO SEM TRIPULAÇÃO: sai da fábrica parado até um fuzileiro chegar e assumir. */
+  unmanned?: boolean;
+  /** FUZILEIRO A CAMINHO: infantaria designada para tripular o blindado `crewTargetId`. */
+  crewTargetId?: string;
+  /** TRIPULAÇÃO: infantaria que foi absorvida por este blindado. */
+  crewUnitId?: string;
   /** PONTE: canteiro de travessia que este engenheiro está construindo. */
   bridgeSiteId?: string;
   /** Tabela de produção copiada da carta do engenheiro (o que ele sabe fabricar). */
@@ -771,6 +790,13 @@ export interface BattleConfig {
   // envio consome homens. Desligado, o motor volta ao Sov puro das partidas antigas.
   troopRules?: boolean;
   troopPool?: number; // soldados por lado (padrão TROOP_POOL)
+  /** Cada carta militar leva um engenheiro junto: o pelotão constrói e produz. */
+  engineerLeaders?: boolean;
+  /** Segundos de abertura em que a IA só se organiza e produz, sem atacar. */
+  aiOpeningSeconds?: number;
+  /** MARCHA ESTRATÉGICA: multiplicador de velocidade quando o destino está em outro
+   *  módulo. Dentro do módulo o combate continua na velocidade normal. */
+  strategicMarchScale?: number;
   victory?: "annihilation";
   // CARTAS-ESPÓLIO: cartas do arsenal adversário que o jogador ainda não possui. As
   // tropas azuis as reconhecem em campo e priorizam abatê-las para capturar a carta.

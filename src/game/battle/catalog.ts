@@ -253,25 +253,29 @@ export const militaryCards: MilitaryCard[] = [
       tracer: true,
     },
     builder: true,
+    // FÁBRICA DE INFANTARIA: este engenheiro levanta e opera a linha de fuzileiros.
+    factoryType: "infantaria",
     // PRODUÇÃO TERRITORIAL: postado num território aliado, o engenheiro fabrica a
     // tropa da fila — cada tipo tem seu tempo de obra (quanto mais pesada a peça,
     // mais tempo de fábrica). É ele quem transforma território conquistado em
     // exército novo.
+    // ESCADA DE FÁBRICAS: primeiro a infantaria, depois artilharia, drones e
+    // blindados. A ordem é a progressão que o jogador vê no canteiro.
     producer: [
       { cardId: "inf-fuzileiros", buildTime: 30 },
+      { cardId: "art-canhao", buildTime: 90 },
+      { cardId: "rec-drone", buildTime: 45 },
+      { cardId: "rec-drone-combate", buildTime: 60 },
+      { cardId: "bld-tanque", buildTime: 60 },
+      { cardId: "bld-vbld", buildTime: 90 },
       { cardId: "inf-assalto", buildTime: 35 },
       { cardId: "inf-antitanque", buildTime: 40 },
       { cardId: "inf-sniper", buildTime: 60 },
       { cardId: "art-morteiro", buildTime: 60 },
       { cardId: "bld-caca-tanques", buildTime: 60 },
-      { cardId: "art-canhao", buildTime: 90 },
       { cardId: "art-obus", buildTime: 90 },
       { cardId: "mss-lancador", buildTime: 75 },
       { cardId: "mss-lmf", buildTime: 120 },
-      { cardId: "bld-tanque", buildTime: 60 },
-      { cardId: "bld-vbld", buildTime: 90 },
-      { cardId: "rec-drone", buildTime: 45 },
-      { cardId: "rec-drone-combate", buildTime: 60 },
       { cardId: "def-aa", buildTime: 75 },
       { cardId: "def-fortificacao", buildTime: 90 },
       { cardId: "apo-posto", buildTime: 45 },
@@ -309,6 +313,7 @@ export const militaryCards: MilitaryCard[] = [
       tracer: true,
     },
     builder: true,
+    factoryType: "artilharia",
     producer: [
       { cardId: "art-morteiro", buildTime: 50 },
       { cardId: "art-canhao", buildTime: 75 },
@@ -344,6 +349,7 @@ export const militaryCards: MilitaryCard[] = [
       tracer: true,
     },
     builder: true,
+    factoryType: "blindado",
     producer: [
       { cardId: "bld-caca-tanques", buildTime: 50 },
       { cardId: "bld-tanque", buildTime: 50 },
@@ -351,6 +357,41 @@ export const militaryCards: MilitaryCard[] = [
     ],
     squad: { base: 3, perLevel: 0.2, max: 6, spacing: 2.8 },
     role: "Especialista em blindados: assume um canteiro e troca a fila para tanques e caça-tanques.",
+  },
+
+  {
+    id: "inf-eng-aereo",
+    kind: "militar",
+    name: "Engenheiros Aeronáuticos",
+    short: "ENG-A",
+    category: "apoio",
+    cost: 26,
+    hp: 180,
+    dmg: 8,
+    speed: 3.2,
+    range: 4.5,
+    cooldown: 1.2,
+    targets: "terra",
+    domain: "terra",
+    radius: 2.2,
+    model: "engenheiro",
+    weapon: {
+      kind: "fuzil",
+      projectileSpeed: 100,
+      splash: 0,
+      arc: false,
+      homing: false,
+      muzzle: 1.4,
+      tracer: true,
+    },
+    builder: true,
+    factoryType: "aereo",
+    producer: [
+      { cardId: "rec-drone", buildTime: 45 },
+      { cardId: "rec-drone-combate", buildTime: 60 },
+    ],
+    squad: { base: 3, perLevel: 0.2, max: 6, spacing: 2.8 },
+    role: "Especialista em aeronaves: levanta a fábrica de drones e opera a linha aérea.",
   },
 
   // --- 5.5 Sniper: infantaria de precisão, alcance longo, tiro lento e forte ---
@@ -1058,6 +1099,7 @@ export const CARD_ICON: Record<string, string> = {
   "bld-tanque": "🛡️",
   "bld-vbld": "🚙",
   "rec-drone": "🛰️",
+  "inf-eng-aereo": "✈️",
   "rec-drone-combate": "🛸",
   "def-aa": "📡",
   "def-fortificacao": "🧱",
@@ -1842,15 +1884,21 @@ export const arenas: Arena[] = [
         width: 5,
         bridges: [{ x: 17.5, y: 10, w: 5, h: 3 }],
       },
+      // O rio central abre uma ILHA de terra no meio do teatro: o Nó Central fica em
+      // solo firme, e as duas pontes continuam sendo os gargalos norte/sul.
       {
-        id: "rio-parana",
+        id: "rio-parana-norte",
         from: [50, 0],
+        to: [50, 17],
+        width: 7,
+        bridges: [{ x: 46, y: 12, w: 8, h: 3 }],
+      },
+      {
+        id: "rio-parana-sul",
+        from: [50, 29],
         to: [50, 46],
         width: 7,
-        bridges: [
-          { x: 46, y: 12, w: 8, h: 3 },
-          { x: 46, y: 31, w: 8, h: 3 },
-        ],
+        bridges: [{ x: 46, y: 31, w: 8, h: 3 }],
       },
       {
         id: "foz-vermelha",

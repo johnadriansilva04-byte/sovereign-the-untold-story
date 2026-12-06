@@ -14,6 +14,7 @@ import { NationFlag } from "./NationFlag";
 import { BattleResultScreen } from "./BattleResult";
 import { BattleTopBar, ObjectiveStrip } from "./BattleTopBar";
 import {
+  CardDetail,
   CommandBar,
   CARD_KEYS,
   HandBar,
@@ -23,7 +24,6 @@ import {
 } from "./BattleHud";
 import { launchBases } from "@/game/battle/engine";
 import { sideForce, unitForce } from "@/game/battle/force";
-import { MEN_PER_UNIT, predatorOf, preyOf, signatureOf } from "@/game/battle/troops";
 import {
   buildBattleConfig,
   chapterMission,
@@ -34,7 +34,6 @@ import {
   type MissionDef,
 } from "@/game/battle/missions";
 import { useBattle, type UseBattle } from "@/game/battle/useBattle";
-import type { CameraView } from "@/game/battle/world";
 import { useBattleAudio } from "@/game/battle/useBattleAudio";
 import { isAudioMuted, primeAudio, setAudioMuted } from "@/game/battle/audio";
 import type {
@@ -116,7 +115,8 @@ export function BattleScreen(props: BattleScreenProps) {
     const mods = modsFromAccessories(activeAccessories(profile));
     const chapterNumber = chapterNumberForMission(setup.mission.id) ?? 1;
     const scale = enemyScalingForChapter(chapterNumber);
-    return buildBattleConfig({
+    return {
+      ...buildBattleConfig({
       nation: profile.nation,
       mission: setup.mission,
       chapterNumber,
@@ -131,7 +131,14 @@ export function BattleScreen(props: BattleScreenProps) {
       seed: hashSeed(`${setup.mission.id}:${setup.deck.join(",")}:${chapterNumber}`),
       // Efetivo: os dois chanceleres entram com 500 soldados; cada envio gasta homens.
       troopRules: true,
-    });
+      }),
+      // Cada carta leva um engenheiro: a tropa constrói o canteiro e produz.
+      engineerLeaders: true,
+      // Encontro imediato: a IA parte do bloco 5 rumo ao centro desde o início.
+      aiOpeningSeconds: 0,
+      // Marcha entre blocos custa ~2 min; dentro do bloco a velocidade é tática.
+      strategicMarchScale: 0.08,
+    };
   }, [setup, props.presetConfig, profile]);
 
   // Dificuldade efetiva: no modo preparação vem do Setup; no modo campanha/PvP
@@ -287,28 +294,8 @@ export function BattleView({
     if (document.fullscreenElement) void document.exitFullscreen();
     else void document.documentElement.requestFullscreen?.();
   }, []);
-  // CÂMERA: a vista aérea mostra o mapa pintado sem o achatamento da mesa inclinada.
-  // A preferência fica salva; quem gosta da perspectiva 3D volta com um clique.
-  const [view, setView] = useState<CameraView>(() => {
-    if (typeof window === "undefined") return "aerial";
-    try {
-      const saved = window.localStorage.getItem("sovereign:battle-view-v2");
-      return saved === "table" || saved === "aerial" ? saved : "aerial";
-    } catch {
-      return "aerial";
-    }
-  });
-  const toggleView = useCallback(() => {
-    setView((v) => {
-      const next: CameraView = v === "aerial" ? "table" : "aerial";
-      try {
-        window.localStorage.setItem("sovereign:battle-view-v2", next);
-      } catch {
-        // armazenamento bloqueado: a escolha vale só para esta sessão
-      }
-      return next;
-    });
-  }, []);
+  // CÂMERA: uma única linguagem 2D. O mapa abre aproximado no setor do chanceler e
+  // o jogador arrasta/usa a roda para explorar; não existe mais a mesa 3D.
   useBattleAudio(state, soundOn && !battle.paused);
   // Seleção da OPERAÇÃO: quantas unidades de cada carta (1 clique = +1). O envio é
   // em lote, de uma base escolhida para um destino clicado. Nada de mão rotativa.
@@ -328,6 +315,8 @@ export function BattleView({
   // O campo começa limpo: o jogador abre o baralho ou os comandos quando precisa.
   const [dockPanel, setDockPanel] = useState<"deck" | "commands" | null>(null);
   const [hudOpen, setHudOpen] = useState(false);
+  // MICRO = o mesmo mapa 2D aproximado no setor do chanceler. O HUD e o dock saem
+  // de cena até o jogador voltar ao comando macro.
   const completedRef = useRef(false);
 
   useEffect(() => {
@@ -366,8 +355,13 @@ export function BattleView({
   }, [bases]);
 
   const totalUnits = useMemo(() => Object.values(counts).reduce((a, n) => a + n, 0), [counts]);
+  const troopMode = state[me].troopCap > 0;
   const spent = useMemo(
     () => Object.entries(counts).reduce((a, [id, n]) => a + battle.costOf(id) * n, 0),
+    [counts, battle],
+  );
+  const menSpent = useMemo(
+    () => Object.entries(counts).reduce((a, [id, n]) => a + battle.menOf(id) * n, 0),
     [counts, battle],
   );
   const operationActive = totalUnits > 0;
@@ -379,16 +373,24 @@ export function BattleView({
 
   const addCard = useCallback(
     (cardId: string) => {
-      const cost = battle.costOf(cardId);
-      if (state[me].command - spent < cost) {
-        toast.error("Sov insuficiente para esta carta.");
-        return;
+      if (troopMode) {
+        const men = battle.menOf(cardId);
+        if (state[me].troops - menSpent < men) {
+          toast.error("Efetivo insuficiente para esta carta.");
+          return;
+        }
+      } else {
+        const cost = battle.costOf(cardId);
+        if (state[me].command - spent < cost) {
+          toast.error("Sov insuficiente para esta carta.");
+          return;
+        }
       }
       // Primeira carta da operação: a origem padrão é a base principal (nº 1).
       setOriginId((o) => o ?? bases[0]?.id ?? null);
       setCounts((cur) => ({ ...cur, [cardId]: (cur[cardId] ?? 0) + 1 }));
     },
-    [battle, state, me, spent, bases],
+    [battle, state, me, spent, menSpent, troopMode, bases],
   );
 
   const removeCard = useCallback((cardId: string) => {
@@ -459,8 +461,8 @@ export function BattleView({
     [battle, localHero, commandMode],
   );
 
-  // O modo 3D dirige o chanceler direto, mesmo que o comando tático esteja em "tropas".
-  const driveHero3D = useCallback(
+  // O modo chanceler dirige o herói direto, mesmo que o comando tático esteja em "tropas".
+  const driveHero = useCallback(
     (dx: number, dy: number) => {
       if (localHero) battle.driveUnit(localHero.id, dx, dy);
     },
@@ -702,6 +704,87 @@ export function BattleView({
     [battle, selectedUnitId, selectedGroupId, selectedTroopSize],
   );
 
+  // COMANDOS TÁTICOS: engenheiro ergue base no canteiro aliado mais próximo; blindados
+  // avançam para o ponto de controle mais perto. São atalhos de mandato — o jogador
+  // continua podendo clicar no mapa e dar a ordem manualmente.
+  const selectedTroopUnits =
+    selectedGroupId && selectedTroopSize > 1
+      ? state[me].units.filter((u) => u.alive && u.groupId === selectedGroupId)
+      : selectedUnitId
+        ? state[me].units.filter((u) => u.alive && u.id === selectedUnitId)
+        : [];
+  const canBuildSelected = selectedTroopUnits.some((u) => u.builder);
+  const hasSelectedTanks = selectedTroopUnits.some((u) => u.category === "blindado");
+  const globalBuilders = state[me].units.filter((u) => u.alive && u.builder);
+  const canGlobalBuild = globalBuilders.length > 0;
+
+  const handleBuild = useCallback(() => {
+    // Comando Global sem seleção: TODOS os engenheiros recebem a missão de erguer
+    // no canteiro livre mais próximo. Com tropa selecionada, só ela se desloca.
+    const builders = selectedTroopUnits.length
+      ? selectedTroopUnits.filter((u) => u.builder)
+      : state[me].units.filter((u) => u.alive && u.builder);
+    if (!builders.length) {
+      toast.error("Nenhum engenheiro em campo para construir.");
+      return;
+    }
+    const sites = state.territories.filter(
+      (t) =>
+        t.owner === me &&
+        !state.structures.some(
+          (s) =>
+            s.alive &&
+            s.side === me &&
+            s.kind !== "prisao" &&
+            Math.hypot(s.x - t.x, s.y - t.y) <= t.radius + 10,
+        ),
+    );
+    if (!sites.length) {
+      toast.error("Nenhum canteiro aliado livre — conquiste um território primeiro.");
+      return;
+    }
+    const nearestSite = (from: { x: number; y: number }) =>
+      sites.reduce((best, t) =>
+        Math.hypot(t.x - from.x, t.y - from.y) < Math.hypot(best.x - from.x, best.y - from.y)
+          ? t
+          : best,
+      );
+    if (selectedGroupId && selectedTroopSize > 1) {
+      const site = nearestSite(builders[0]!);
+      const ok = battle.moveGroup(selectedGroupId, site.x, site.y, { territoryId: site.id });
+      if (ok) toast.success(`Tropa a caminho do canteiro ${site.name}.`);
+      else toast.error("Não foi possível enviar a tropa.");
+      return;
+    }
+    let moved = 0;
+    for (const builder of builders) {
+      const site = nearestSite(builder);
+      if (battle.moveSelected(builder.id, site.x, site.y, { territoryId: site.id })) moved += 1;
+    }
+    if (moved > 0) toast.success(`${moved} engenheiro(s) a caminho dos canteiros.`);
+    else toast.error("Não foi possível enviar os engenheiros.");
+  }, [battle, me, selectedGroupId, selectedTroopSize, selectedTroopUnits, state]);
+
+  const handlePostTanks = useCallback(() => {
+    const tanks = selectedTroopUnits.filter((u) => u.category === "blindado");
+    const points = state.config.arena.controlPoints ?? [];
+    if (!tanks.length) return;
+    if (!points.length) {
+      toast.error("Este teatro não tem pontos de controle.");
+      return;
+    }
+    let moved = 0;
+    for (const tank of tanks) {
+      const point = [...points].sort(
+        (a, b) =>
+          Math.hypot(a.x - tank.x, a.y - tank.y) - Math.hypot(b.x - tank.x, b.y - tank.y),
+      )[0]!;
+      if (battle.moveSelected(tank.id, point.x, point.y)) moved++;
+    }
+    if (moved > 0) toast.success(`${moved} blindado(s) a caminho do ponto de controle.`);
+    else toast.error("Nenhum blindado pôde se mover.");
+  }, [battle, selectedTroopUnits, state]);
+
   const selectedUnit = state[me].units.find((u) => u.id === selectedUnitId) ?? null;
   const selectedForce =
     selectedUnit && selectedGroupId && selectedTroopSize > 1
@@ -765,18 +848,21 @@ export function BattleView({
           destination={destination}
           onPickOrigin={setOriginId}
           onPickDestination={handlePickDestination}
-          view={view}
           onCancelOperation={clearSelection}
           onDropCard={handleDropCard}
           grenadeMode={commandMode === "chanceler" && grenadeMode}
           grenadeRange={HERO_GRENADE.range}
           onGrenadeTarget={handleGrenadeTarget}
-          onDriveHero={driveHero3D}
+          onDriveHero={driveHero}
         />
 
         {/* HUD MÍNIMO: o relógio e a base ficam numa faixa fina. O resto (recursos,
             linha de frente, relatório, velocidade) só abre no botão HUD. */}
-        <div className="pointer-events-none absolute inset-x-0 top-0 z-20">
+        <div
+          className={cn(
+            "pointer-events-none absolute inset-x-0 top-0 z-20",
+          )}
+        >
           <div className="pointer-events-auto border-b border-border/60 bg-background/75 backdrop-blur-sm">
             <div className="flex items-stretch">
               {onExit && (
@@ -822,13 +908,6 @@ export function BattleView({
                 <FrontLineScore state={state} localSide={me} />
               </div>
               <div className="flex items-center gap-1.5">
-                <button
-                  onClick={toggleView}
-                  title={view === "aerial" ? "Voltar à mesa em perspectiva" : "Ver o mapa de cima"}
-                  className="border border-border px-2 py-0.5 font-mono text-[10px] uppercase tracking-wider text-muted-foreground transition hover:border-primary hover:text-primary"
-                >
-                  {view === "aerial" ? "Mesa 3D" : "Vista aérea"}
-                </button>
                 <button
                   onClick={() => setShowReport(true)}
                   className="border border-border px-2 py-0.5 font-mono text-[10px] uppercase tracking-wider text-muted-foreground transition hover:border-primary hover:text-primary"
@@ -935,11 +1014,171 @@ export function BattleView({
             </div>
           </DialogContent>
         </Dialog>
+
+        {/* COMANDO GLOBAL: a "bolinha" de comando. Sem seleção, as ordens valem para
+            todo o exército; com uma tropa escolhida, para aquela tropa. */}
+        {dockPanel !== "commands" && (
+          <button
+            type="button"
+            data-testid="global-command"
+            onClick={() => setDockPanel("commands")}
+            aria-expanded={false}
+            aria-label="Comando Global"
+            className="group absolute bottom-3 left-1/2 z-20 flex -translate-x-1/2 flex-col items-center gap-1"
+          >
+            <span className="relative flex h-12 w-12 items-center justify-center rounded-full border border-primary/60 bg-background/95 shadow-[0_0_22px_-4px_var(--primary)] backdrop-blur-sm transition group-hover:scale-105 group-hover:border-primary">
+              <span
+                aria-hidden
+                className="absolute inset-1 rounded-full border border-primary/25 transition group-hover:border-primary/50"
+              />
+              <span className="font-display text-xl leading-none text-primary">◎</span>
+            </span>
+            <span className="font-mono text-[9px] font-bold uppercase tracking-[0.18em] text-primary">
+              Comando Global
+            </span>
+          </button>
+        )}
+
+        {/* PAINEL DE COMANDO NO CENTRO: um único painel flutuante sobre o campo.
+            O dock de baixo fica só com o baralho — nada de comandos duplicados. */}
+        {dockPanel === "commands" && (
+          <div className="pointer-events-none absolute inset-x-0 top-1/2 z-30 flex -translate-y-1/2 justify-center px-2">
+            <div className="pointer-events-auto w-full max-w-3xl animate-rise border border-border bg-background/95 p-2 shadow-xl backdrop-blur-sm">
+              <div className="mb-1 flex items-center justify-between gap-2">
+                <div className="flex flex-col">
+                  <span className="font-mono text-[9px] uppercase tracking-[0.2em] text-primary">
+                    Comando Global
+                  </span>
+                  <span className="font-mono text-[8px] uppercase tracking-wider text-muted-foreground">
+                    Sem seleção, a ordem vale para todo o exército
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setDockPanel(null)}
+                  className="px-1 font-mono text-[11px] text-muted-foreground hover:text-primary"
+                  aria-label="Fechar comandos"
+                >
+                  ×
+                </button>
+              </div>
+              {dockPanel === "commands" && (
+                <div className="flex flex-col gap-1.5 border-t border-border/60 pt-1.5">
+                  <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+                    <div
+                      className="flex border border-border"
+                      role="group"
+                      aria-label="Modo de comando"
+                    >
+                      <button
+                        type="button"
+                        data-testid="command-mode-tropas"
+                        aria-pressed={commandMode === "tropas"}
+                        onClick={() => switchCommandMode("tropas")}
+                        className={cn(
+                          "px-2.5 py-1 font-mono text-[10px] font-bold uppercase tracking-wider transition",
+                          commandMode === "tropas"
+                            ? "bg-primary text-primary-foreground"
+                            : "text-muted-foreground hover:text-primary",
+                        )}
+                      >
+                        Tropas
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="command-mode-chanceler"
+                        aria-pressed={commandMode === "chanceler"}
+                        disabled={!localHero}
+                        onClick={() => switchCommandMode("chanceler")}
+                        className={cn(
+                          "border-l border-border px-2.5 py-1 font-mono text-[10px] font-bold uppercase tracking-wider transition disabled:cursor-not-allowed disabled:opacity-35",
+                          commandMode === "chanceler"
+                            ? "bg-primary text-primary-foreground"
+                            : "text-muted-foreground hover:text-primary",
+                        )}
+                      >
+                        Chanceler
+                      </button>
+                    </div>
+                    <span className="font-mono text-[9px] uppercase tracking-wider text-muted-foreground">
+                      {commandMode === "chanceler"
+                        ? "Joystick · armas · granada"
+                        : "Origem, destino e mandatos"}
+                    </span>
+                  </div>
+
+                  {commandMode === "chanceler" && localHero ? (
+                    <ChancellorPanel
+                      hero={localHero}
+                      onWeapon={handleHeroWeapon}
+                      onGrenade={() => setGrenadeMode((v) => !v)}
+                      grenadeArmed={grenadeMode}
+                    />
+                  ) : (
+                    <>
+                      <OperationBar
+                        bases={bases}
+                        baseLabels={baseLabels}
+                        originId={originId}
+                        onPickOrigin={setOriginId}
+                        totalUnits={totalUnits}
+                        spent={troopMode ? menSpent : spent}
+                        command={troopMode ? state[me].troops : state[me].command}
+                        onClear={clearSelection}
+                        troopMode={troopMode}
+                      />
+                      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+                        {/* O MESMO painel serve de Comando Global (sem seleção) e de
+                            mandato da tropa escolhida. Sem seleção, as ordens valem
+                            para todo o exército. */}
+                        <OrderBar
+                          onOrder={handleOrder}
+                          hasSelection={Boolean(selectedUnit)}
+                          selectionLabel={
+                            selectedUnit
+                              ? selectedGroupId && selectedTroopSize > 1
+                                ? `${selectedUnit.groupLabel ?? "Tropa"} · ${selectedTroopSize}`
+                                : selectedUnit.name
+                              : "Todas as tropas"
+                          }
+                          activeOrder={selectedUnit?.order ?? null}
+                          captureTarget={
+                            selectedUnit && captureTargetUnit
+                              ? { id: captureTargetUnit.id, name: "chanceler" }
+                              : null
+                          }
+                          onCapture={handleCapture}
+                          canBuild={selectedUnit ? canBuildSelected : canGlobalBuild}
+                          onBuild={handleBuild}
+                          hasTanks={hasSelectedTanks}
+                          onPostTanks={handlePostTanks}
+                        />
+                        {selectedUnit && (
+                          <SelectedUnitStrip
+                            unit={selectedUnit}
+                            groupLabel={selectedUnit.groupLabel ?? null}
+                            troopSize={selectedTroopSize}
+                            force={selectedForce}
+                            onDeselect={() => setSelectedUnitId(null)}
+                          />
+                        )}
+                      </div>
+                    </>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
       </div>
 
-      {/* Dock recolhido: o campo fica limpo. Baralho e Comandos abrem só o painel
-          pedido; HUD abre a leitura completa do topo. */}
-      <div className="shrink-0 border-t border-border bg-background/95 px-2 pb-[env(safe-area-inset-bottom)] pt-1.5 backdrop-blur">
+      {/* Dock recolhido: o campo fica limpo. Baralho e Comando Global abrem só o
+          painel pedido; HUD abre a leitura completa do topo. */}
+      <div
+        className={cn(
+          "shrink-0 border-t border-border bg-background/95 px-2 pb-[env(safe-area-inset-bottom)] pt-1.5 backdrop-blur",
+        )}
+      >
         <div className="mx-auto flex w-full max-w-6xl flex-col gap-1.5">
           <div className="flex items-center gap-1.5">
             <button
@@ -958,20 +1197,6 @@ export function BattleView({
                 {state[me].deck.hand.length}
               </span>
             </button>
-            <button
-              type="button"
-              onClick={() => setDockPanel((p) => (p === "commands" ? null : "commands"))}
-              aria-expanded={dockPanel === "commands"}
-              className={cn(
-                "flex items-center gap-1.5 border px-3 py-1.5 font-mono text-[10px] font-bold uppercase tracking-wider transition",
-                dockPanel === "commands"
-                  ? "border-primary bg-primary text-primary-foreground"
-                  : "border-border text-muted-foreground hover:border-primary hover:text-primary",
-              )}
-            >
-              Comandos
-              <span className="border border-current px-1 text-[9px]">{bases.length}</span>
-            </button>
             <span className="ml-auto min-w-0 truncate font-mono text-[8px] uppercase tracking-wider text-muted-foreground sm:text-[9px]">
               {selectedUnit
                 ? `${selectedUnit.groupLabel ?? selectedUnit.name} · toque no mapa`
@@ -982,7 +1207,7 @@ export function BattleView({
           </div>
 
           {dockPanel === "deck" && (
-            <div className="flex flex-col gap-1.5 border-t border-border/60 pt-1.5">
+            <div className="animate-rise flex flex-col gap-1.5 border-t border-border/60 pt-1.5">
               <HandBar
                 side={state[me]}
                 counts={counts}
@@ -992,117 +1217,14 @@ export function BattleView({
                 onAdd={addCard}
                 onRemove={removeCard}
                 onHover={setHovered}
+                troopMode={troopMode}
               />
               {hovered && !selectedUnit && (
-                <span className="hidden max-w-[52ch] truncate font-mono text-[10px] text-muted-foreground sm:block">
-                  {hovered.name} · {hovered.cost} Sov
-                  {hovered.kind === "militar" && (
-                    <>
-                      {` · ${
-                        (MEN_PER_UNIT[hovered.category] ?? 10) *
-                        Math.max(1, hovered.squad?.base ?? 1)
-                      }h`}
-                      {` · vence ${preyOf(hovered.category)} / teme ${predatorOf(hovered.category)}`}
-                      {signatureOf(hovered).active ? ` · ${signatureOf(hovered).active!.name}` : ""}
-                    </>
-                  )}
-                </span>
-              )}
-            </div>
-          )}
-
-          {dockPanel === "commands" && (
-            <div className="flex flex-col gap-1.5 border-t border-border/60 pt-1.5">
-              <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
-                <div
-                  className="flex border border-border"
-                  role="group"
-                  aria-label="Modo de comando"
-                >
-                  <button
-                    type="button"
-                    data-testid="command-mode-tropas"
-                    aria-pressed={commandMode === "tropas"}
-                    onClick={() => switchCommandMode("tropas")}
-                    className={cn(
-                      "px-2.5 py-1 font-mono text-[10px] font-bold uppercase tracking-wider transition",
-                      commandMode === "tropas"
-                        ? "bg-primary text-primary-foreground"
-                        : "text-muted-foreground hover:text-primary",
-                    )}
-                  >
-                    Tropas
-                  </button>
-                  <button
-                    type="button"
-                    data-testid="command-mode-chanceler"
-                    aria-pressed={commandMode === "chanceler"}
-                    disabled={!localHero}
-                    onClick={() => switchCommandMode("chanceler")}
-                    className={cn(
-                      "border-l border-border px-2.5 py-1 font-mono text-[10px] font-bold uppercase tracking-wider transition disabled:cursor-not-allowed disabled:opacity-35",
-                      commandMode === "chanceler"
-                        ? "bg-primary text-primary-foreground"
-                        : "text-muted-foreground hover:text-primary",
-                    )}
-                  >
-                    Chanceler
-                  </button>
-                </div>
-                <span className="font-mono text-[9px] uppercase tracking-wider text-muted-foreground">
-                  {commandMode === "chanceler"
-                    ? "Joystick · armas · granada"
-                    : "Origem, destino e mandatos"}
-                </span>
-              </div>
-
-              {commandMode === "chanceler" && localHero ? (
-                <ChancellorPanel
-                  hero={localHero}
-                  onWeapon={handleHeroWeapon}
-                  onGrenade={() => setGrenadeMode((v) => !v)}
-                  grenadeArmed={grenadeMode}
+                <CardDetail
+                  card={hovered}
+                  cost={battle.costOf(hovered.id)}
+                  troopMode={troopMode}
                 />
-              ) : (
-                <>
-                  <OperationBar
-                    bases={bases}
-                    baseLabels={baseLabels}
-                    originId={originId}
-                    onPickOrigin={setOriginId}
-                    totalUnits={totalUnits}
-                    spent={spent}
-                    command={state[me].command}
-                    onClear={clearSelection}
-                  />
-                  <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
-                    {selectedUnit && (
-                      <OrderBar
-                        onOrder={handleOrder}
-                        hasSelection
-                        selectionLabel={
-                          selectedGroupId && selectedTroopSize > 1
-                            ? `${selectedUnit.groupLabel ?? "Tropa"} · ${selectedTroopSize}`
-                            : selectedUnit.name
-                        }
-                        activeOrder={selectedUnit.order ?? null}
-                        captureTarget={
-                          captureTargetUnit ? { id: captureTargetUnit.id, name: "chanceler" } : null
-                        }
-                        onCapture={handleCapture}
-                      />
-                    )}
-                    {selectedUnit && (
-                      <SelectedUnitStrip
-                        unit={selectedUnit}
-                        groupLabel={selectedUnit.groupLabel ?? null}
-                        troopSize={selectedTroopSize}
-                        force={selectedForce}
-                        onDeselect={() => setSelectedUnitId(null)}
-                      />
-                    )}
-                  </div>
-                </>
               )}
             </div>
           )}
@@ -1160,6 +1282,7 @@ function FrontLineScore({ state, localSide }: { state: BattleState; localSide: S
     (s) => s.side === foe && s.kind === "base-avancada" && !s.underConstruction,
   ).length;
   const foeState = state[foe];
+  const troopMode = state.config.troopRules ?? false;
   // Bases neutras do centro: quantas ainda faltam conquistar e o total da partida.
   const neutralBases = state.territories.filter((t) => t.base);
   const neutralLeft = neutralBases.filter((t) => t.owner === "neutro").length;
@@ -1213,28 +1336,31 @@ function FrontLineScore({ state, localSide }: { state: BattleState; localSide: S
         </>
       )}
       <span className="h-3 w-px bg-border" />
-      {/* Sov do adversário: a guerra de atrito é pública — o jogador precisa ver
-          quanto recurso o inimigo ainda tem para decidir entre atacar e segurar. */}
+      {/* Recurso do adversário: no teatro de soldados o que importa é o efetivo;
+          no modo clássico, o Sov. A guerra de atrito é pública. */}
       <span className="flex items-center gap-1 font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
         <NationFlag flag={foeState.flag} />
-        Sov inimigo
-        <span
-          className={cn(
-            "tabular-nums",
-            foeState.command <= foeState.commandMax * 0.2 ? "text-enemy" : "text-foreground",
-          )}
-        >
-          {Math.floor(foeState.command)}
-        </span>
+        {troopMode ? "Efetivo inimigo" : "Sov inimigo"}
+        {!troopMode && (
+          <span
+            className={cn(
+              "tabular-nums",
+              foeState.command <= foeState.commandMax * 0.2 ? "text-enemy" : "text-foreground",
+            )}
+          >
+            {Math.floor(foeState.command)}
+          </span>
+        )}
         {Number.isFinite(foeState.troops) && (
           <span
             className={cn(
               "tabular-nums",
-              foeState.troops <= foeState.troopCap * 0.2 ? "text-enemy" : "text-muted-foreground",
+              foeState.troops <= foeState.troopCap * 0.2 ? "text-enemy" : "text-foreground",
             )}
             title="Efetivo do adversário (soldados)"
           >
-            · {Math.floor(foeState.troops)}h
+            {troopMode ? "" : "· "}
+            {Math.floor(foeState.troops)}h
           </span>
         )}
       </span>

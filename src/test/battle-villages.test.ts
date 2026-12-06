@@ -35,7 +35,7 @@ describe("vilarejos de produção", () => {
     expect(villages.some((t) => t.village!.cardId === "inf-fuzileiros")).toBe(true);
   });
 
-  it("vilarejo controlado entrega a peça da especialidade e cobra efetivo", () => {
+  it("vilarejo controlado entrega a peça da especialidade sem cobrar efetivo", () => {
     const state = createBattle(testConfig());
     const t = villageOf(state, "blue");
     t.village!.progress = 99.9;
@@ -47,7 +47,8 @@ describe("vilarejos de produção", () => {
     const spawned = state.blue.units.filter((u) => u.alive && u.cardId === t.village!.cardId);
     expect(spawned.length).toBeGreaterThanOrEqual(1);
     expect(state.blue.units.filter((u) => u.alive).length).toBeGreaterThan(before);
-    expect(state.blue.troops).toBeLessThan(troopsBefore);
+    // No teatro de soldados a fábrica do mapa produz sem gastar os 200 iniciais.
+    expect(state.blue.troops).toBe(troopsBefore);
     expect(t.village!.progress).toBeLessThan(5);
   });
 

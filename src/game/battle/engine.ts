@@ -30,7 +30,7 @@ import {
   TROOP_POOL,
   type ActiveSignatureId,
 } from "./troops";
-import { HOME_AIM, HOME_POINT, WORLD_X_MAX, WORLD_X_MIN, WORLD_Y_MAX, WORLD_Y_MIN } from "./world";
+import { HOME_AIM, HOME_POINT, WORLD_W, WORLD_X_MAX, WORLD_X_MIN, WORLD_Y_MAX, WORLD_Y_MIN } from "./world";
 import type {
   Arena,
   BattleAction,
@@ -43,6 +43,7 @@ import type {
   Card,
   ControlPoint,
   EffectZone,
+  FactoryType,
   HeroStatus,
   Obstacle,
   Order,
@@ -103,18 +104,20 @@ const STALL_PROGRESS = 1.4; // distância (mundo) que a unidade precisa vencer d
 const RESCUE_ESCORT_RADIUS = 16;
 // Raio em que uma unidade inimiga conta como ameaça ao avaliar a rota de fuga do herói.
 const HERO_THREAT_RADIUS = 18;
-// ATRITO DE CAMPANHA: a vida da unidade cai continuamente em campo. Marchar cansa mais
-// que manter posição, e operar longe de uma base aliada (linha de suprimento longa)
-// acelera o desgaste. O campo é grande: mandar tropa sem plano custa caro, porque a
-// coluna chega debilitada — e quem fica espalhado definha. É a mecânica que faz a
-// EXPANSÃO territorial valer: uma base avançada encurta a linha de suprimento.
+// ATRITO DE CAMPANHA: pressão leve sobre quem opera longe de uma base aliada. Marchar
+// custa quase nada; ficar espalhado sem suprimento drena devagar. O desgaste NUNCA
+// passa de 35% da vida — atravessar o campo não mata ninguém. É a mecânica que faz a
+// EXPANSÃO territorial valer sem transformar deslocamento em sentença de morte.
 // Regeneração do chanceler parado (% da vida máxima por segundo). Compensa o atrito
 // em marcha e faz o herói se recuperar ao segurar posição — o desgaste não o mata.
 const HERO_REGEN = 0.03;
-const WEAR_IDLE = 0.001; // fração da vida máxima perdida por segundo parado
-const WEAR_MOVE = 0.006; // fração extra por segundo em deslocamento
+const WEAR_IDLE = 0.0006; // fração da vida máxima perdida por segundo parado
+const WEAR_MOVE = 0.0004; // fração por segundo em deslocamento (marchar quase não cansa)
 const WEAR_FIELD = 40; // distância (mundo) em que o fator de suprimento dobra o atrito
 const SUPPLY_RADIUS = 14; // dentro deste raio de uma base aliada não há desgaste
+// O atrito é PRESSÃO, não sentença: nenhuma unidade perde mais de 35% da vida por
+// desgaste. Atravessar o campo nunca mata — quem mata é o combate.
+const MAX_WEAR_FRACTION = 0.35;
 // Teto de EXÉRCITO por lado: quantas unidades vivas um lado pode manter em campo ao
 // mesmo tempo. Sem isto a IA (e o jogador) empilha soldados sem limite — o campo vira
 // uma multidão ilegível. Uma carta só é aceita se a unidade couber no teto.
@@ -848,22 +851,22 @@ function heroOutOfAction(state: BattleState, side: Side): boolean {
   return st === "morto" || (st === "preso" && state.heroes[side].captured === true);
 }
 
-// Resolve a partida pela sorte do chanceler, conforme o MODO: no "defender", perder o
-// nosso perde; no "capturar", neutralizar o adversário vence. Devolve true se encerrou.
+// Resolve a partida pela sorte dos chanceleres: perder o nosso é derrota, neutralizar o
+// adversário é vitória. Devolve true se encerrou.
 function resolveChancellorOutcome(state: BattleState): boolean {
   if (!state.running) return true;
   if (state.config.heroDecisive !== true) return false;
-  const mode = state.config.chancellorMode ?? "defender";
-  // Janela de resistência: o chanceler pode cair cedo, mas a guerra não termina no
+  // Janela de resistência: um chanceler pode cair cedo, mas a guerra não termina no
   // primeiro minuto. Isso dá tempo para o jogador reagir e evita partidas de 30 s.
-  if (mode === "defender" && state.t < (state.config.heroGraceSeconds ?? 0)) return false;
-  if (mode === "capturar") {
-    if (heroOutOfAction(state, "red")) {
-      finish(state, "vitoria", "Chanceler adversário neutralizado — a guerra está vencida.");
-      return true;
-    }
-  } else if (heroOutOfAction(state, "blue")) {
+  if (state.t < (state.config.heroGraceSeconds ?? 0)) return false;
+  // Os chanceleres são decisivos: o primeiro que sai de ação encerra a guerra. Um lado
+  // sem herói no cenário permanece "livre" e nunca dispara esta checagem.
+  if (heroOutOfAction(state, "blue")) {
     finish(state, "derrota", "Seu chanceler foi neutralizado — a guerra está perdida.");
+    return true;
+  }
+  if (heroOutOfAction(state, "red")) {
+    finish(state, "vitoria", "Chanceler adversário neutralizado — a guerra está vencida.");
     return true;
   }
   return false;
@@ -1206,7 +1209,8 @@ export function canDeploy(
   if (!placementValid(state, side, x, y)) return false;
   const cfg = side === "blue" ? state.blue : state.red;
   const card = cardById(cardId);
-  if (cfg.command < effectiveCost(card, cfg.doctrine)) return false;
+  const noSov = state.config.troopRules ?? false;
+  if (!noSov && cfg.command < effectiveCost(card, cfg.doctrine)) return false;
   if (!cfg.deck.hand.some((h) => h.cardId === cardId)) return false;
   // Teto de exército: a carta só entra se a unidade couber no limite do lado.
   if (card.kind === "militar") {
@@ -1309,7 +1313,8 @@ function deployOne(
   const cfg = side === "blue" ? state.blue : state.red;
   const card = cardById(cardId);
   const cost = effectiveCost(card, cfg.doctrine);
-  if (cfg.command < cost) return false;
+  const noSov = state.config.troopRules ?? false;
+  if (!noSov && cfg.command < cost) return false;
   // O baralho pode ter a MESMA carta em vários espaços (ex.: 8× canhão). Cada lançamento
   // consome um espaço PRONTO; procurar só por `cardId` reaproveitava sempre o primeiro e
   // travava o resto da mão — o lado só conseguia lançar 1 unidade por ciclo.
@@ -1323,16 +1328,15 @@ function deployOne(
     if (aliveUnits(state, side) + forceCount > MAX_UNITS_PER_SIDE) return false;
     // EFETIVO: a força custa homens. O tanque custa 4 por unidade, o fuzileiro 10 —
     // material caro gasta Sov, gente gasta soldado. Sem efetivo, a carta não sai.
-    const troopRules = state.config.troopRules ?? false;
     const men =
       (MEN_PER_UNIT[card.category] ?? 10) *
       Math.max(1, card.squad?.base ?? 1) *
       Math.max(1, forceCount);
-    if (troopRules && cfg.troops < men) return false;
+    if (noSov && cfg.troops < men) return false;
     const force = deployForce(state, side, card.id, order);
     if (force === 0) return false;
-    cfg.command -= cost;
-    if (troopRules) cfg.troops = Math.max(0, cfg.troops - men);
+    if (!noSov) cfg.command -= cost;
+    if (noSov) cfg.troops = Math.max(0, cfg.troops - men);
     if (!order.skipRecharge) advanceDeck(cfg, cardId);
     pushLog(
       state,
@@ -1343,7 +1347,7 @@ function deployOne(
     return true;
   }
   if (!applySupport(state, side, card as SupportCard, x, y)) return false;
-  cfg.command -= cost;
+  if (!noSov) cfg.command -= cost;
   if (!order.skipRecharge) advanceDeck(cfg, cardId);
   pushLog(state, side, "apoio", `${cfg.countryName} emprega ${card.name}.`);
   return true;
@@ -1367,9 +1371,10 @@ function deployRepeat(
   const cfg = side === "blue" ? state.blue : state.red;
   const card = cardById(cardId);
   const cost = effectiveCost(card, cfg.doctrine);
+  const noSov = state.config.troopRules ?? false;
   let created = 0;
   for (let i = 0; i < count; i++) {
-    if (cfg.command < cost) break;
+    if (!noSov && cfg.command < cost) break;
     if (!deployOne(state, side, cardId, x, y, { ...order, skipRecharge: true })) break;
     created += 1;
   }
@@ -1428,7 +1433,8 @@ export function deployBatch(
       return { ok: false, deployed: 0, spent: 0, error: `${card.name} não está equipada.` };
     cost += effectiveCost(card, cfg.doctrine) * n;
   }
-  if (cfg.command < cost)
+  const noSov = state.config.troopRules ?? false;
+  if (!noSov && cfg.command < cost)
     return { ok: false, deployed: 0, spent: 0, error: "Sov insuficiente para o envio." };
 
   // EFETIVO: com a regra de soldados, o envio também GASTA HOMENS. O efetivo é o
@@ -1578,6 +1584,18 @@ export function originFor(
   return basePoint;
 }
 
+// A IA não nasce no destino: toda leva sai da base principal (ou do posto de
+// desembarque, se a base caiu) e MARCHA até o objetivo. Antes, `originFor` escolhia
+// a estrutura aliada mais próxima do alvo e o inimigo surgia colado na linha azul.
+function homeOriginFor(state: BattleState, side: Side): { x: number; y: number } {
+  const base = state.structures.find(
+    (s) => s.alive && s.side === side && s.kind === "base-principal",
+  );
+  if (base) return { x: base.x, y: base.y };
+  const zone = state.config.arena.deployZone[side];
+  return { x: zone.x + zone.w / 2, y: zone.y + zone.h / 2 };
+}
+
 // Próximo rótulo de PELOTÃO do lado ("Tropa A", "Tropa B", …). Cada lançamento novo
 // recebe o próximo nome, então o jogador identifica e comanda o esquadrão pelo nome.
 const PLATOON_LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
@@ -1603,13 +1621,20 @@ function deployForce(state: BattleState, side: Side, cardId: string, order: Depl
   const chosen = order.originStructureId
     ? launchBaseById(state, side, order.originStructureId)
     : null;
-  const origin = chosen ?? originFor(state, side, order.x, order.y);
+  const origin =
+    chosen ??
+    (side === "red" ? homeOriginFor(state, side) : originFor(state, side, order.x, order.y));
   const ox = clamp(origin.x + (order.offsetX ?? 0), WORLD_X_MIN, WORLD_X_MAX);
   const oy = clamp(origin.y + (order.offsetY ?? 0), WORLD_Y_MIN, WORLD_Y_MAX);
   // Destino deslocado pela MESMA formação: a coluna inteira mantém o escalonamento ao
   // chegar, em vez de convergir num único ponto.
-  const gx = clamp(order.x + (order.offsetX ?? 0), WORLD_X_MIN, WORLD_X_MAX);
-  const gy = clamp(order.y + (order.offsetY ?? 0), WORLD_Y_MIN, WORLD_Y_MAX);
+  const rawGoal = nearestLand(
+    state.config.arena,
+    clamp(order.x + (order.offsetX ?? 0), WORLD_X_MIN, WORLD_X_MAX),
+    clamp(order.y + (order.offsetY ?? 0), WORLD_Y_MIN, WORLD_Y_MAX),
+  );
+  const gx = rawGoal.x;
+  const gy = rawGoal.y;
   const groupId = order.groupId ?? `g${state.nextId}`;
   // Rótulo do pelotão: quando o lançamento já traz um (lote do jogador), todas as
   // unidades do lote compartilham o MESMO nome; senão, gera o próximo do lado.
@@ -1640,6 +1665,37 @@ function deployForce(state: BattleState, side: Side, cardId: string, order: Depl
       }
     }
     cfg.units.push(u);
+  }
+  // ENGENHEIRO LÍDER: cada carta é um pacote "engenheiro + tropa". O engenheiro nasce
+  // no mesmo grupo, acompanha a marcha e, se houver canteiro livre perto do destino,
+  // já recebe a missão de construir. Sem isso, a tropa chegava e ficava rodeando.
+  if (
+    state.config.engineerLeaders &&
+    cardId !== "inf-engenheiro" &&
+    cardId !== "inf-eng-canhao" &&
+    cardId !== "inf-eng-blindado"
+  ) {
+    const leader = spawnUnit(state, side, "inf-engenheiro", ox, oy, { groupId, groupLabel });
+    leader.goalX = clamp(gx + 2.4, WORLD_X_MIN, WORLD_X_MAX);
+    leader.goalY = clamp(gy + 2.4, WORLD_Y_MIN, WORLD_Y_MAX);
+    leader.order = "avancar";
+    const freeSite = state.territories
+      .filter(
+        (t) =>
+          t.owner === side &&
+          !state.structures.some(
+            (s) =>
+              s.alive &&
+              s.side === side &&
+              s.kind !== "prisao" &&
+              Math.hypot(s.x - t.x, s.y - t.y) <= t.radius + 10,
+          ),
+      )
+      .sort(
+        (a, b) => Math.hypot(a.x - gx, a.y - gy) - Math.hypot(b.x - gx, b.y - gy),
+      )[0];
+    if (freeSite) leader.buildTerritoryId = freeSite.id;
+    cfg.units.push(leader);
   }
   return count;
 }
@@ -1721,6 +1777,9 @@ function spawnUnit(
     cardSpeedMultiplier(level);
   const arenaHp = state.config.arena.unitHp ?? 1;
   const maxHp = Math.max(1, Math.round(card.hp * hpMult * arenaHp));
+  // Nascer no rio era o "efeito de nadar": o ponto de origem é empurrado para a
+  // margem mais próxima antes da unidade existir. Aéreos seguem livres no ar.
+  const spot = card.domain === "aereo" ? { x, y } : nearestLand(state.config.arena, x, y);
   cfg.deployed += 1;
   // INTELIGÊNCIA DE CAPTURA: a unidade porta uma carta listada como espólio (ausente do
   // arsenal do jogador). As tropas azuis a reconhecem em campo e a priorizam — abatê-la
@@ -1744,8 +1803,9 @@ function spawnUnit(
     weapon: card.weapon,
     builder: Boolean(card.builder),
     ...(card.producer ? { producer: card.producer } : {}),
-    x,
-    y,
+    ...(card.factoryType ? { factoryType: card.factoryType } : {}),
+    x: spot.x,
+    y: spot.y,
     hp: maxHp,
     maxHp,
     dmg: card.dmg * dmgMult,
@@ -2558,6 +2618,10 @@ export function stepBattle(state: BattleState, dt: number): BattleState {
       applyWear(state, u, moved, dt);
     }
   }
+  if (state.tick % 30 === 0) {
+    autoCrewTick(state, "blue");
+    autoCrewTick(state, "red");
+  }
   applySeparation(state);
   updateStructures(state, dt);
   updateProjectiles(state, dt);
@@ -2581,6 +2645,13 @@ function updateEconomy(state: BattleState, dt: number): void {
   // O Sov só volta de TERRITÓRIO: cada ponto conquistado paga um lote a cada 60 s.
   // Não há regeneração passiva nem recompensa por abate — se o recurso acabar e não
   // houver território rendendo, a operação quebra (é o relógio da guerra).
+  if (state.config.troopRules) {
+    for (const side of ["blue", "red"] as Side[]) {
+      const cfg = side === "blue" ? state.blue : state.red;
+      cfg.income = 0;
+    }
+    return;
+  }
   for (const side of ["blue", "red"] as Side[]) {
     const cfg = side === "blue" ? state.blue : state.red;
     let held = 0;
@@ -2634,12 +2705,12 @@ function updateVillages(state: BattleState, dt: number): void {
     if (aliveUnits(state, owner) + 1 > MAX_UNITS_PER_SIDE) continue;
     const card = militaryById(v.cardId);
     if (card.kind !== "militar" || card.hero) continue;
-    const men = (MEN_PER_UNIT[card.category] ?? 1) * Math.max(1, card.squad?.base ?? 1);
-    const sov = effectiveCost(card, cfg.doctrine);
+    // No teatro de soldados o vilarejo é fábrica de verdade: produz sem cobrar Sov
+    // nem gastar o efetivo inicial — o custo é o tempo e a exposição do território.
     const troopRules = state.config.troopRules ?? false;
-    if (cfg.command < sov || (troopRules && cfg.troops < men)) continue;
-    cfg.command -= sov;
-    if (troopRules) cfg.troops = Math.max(0, cfg.troops - men);
+    const sov = effectiveCost(card, cfg.doctrine);
+    if (!troopRules && cfg.command < sov) continue;
+    if (!troopRules) cfg.command -= sov;
     const groupLabel = nextPlatoonLabel(state, owner);
     const nu = spawnUnit(
       state,
@@ -2937,6 +3008,8 @@ function updateUnit(state: BattleState, u: BattleUnit, dt: number): void {
     return;
   }
 
+  if (u.unmanned) return;
+  if (u.crewTargetId && updateCrew(state, u, dt)) return;
   if (u.builder && updateBuilder(state, u, dt)) return;
   if (u.heal > 0 && updateSupport(state, u, dt)) return;
 
@@ -3107,7 +3180,8 @@ function applyWear(state: BattleState, u: BattleUnit, moved: number, dt: number)
     // fora de combate) — por isso o desgaste nunca o mata sozinho: ele só cai sob fogo.
     if (moved > 0.02) {
       const sf = 1 + Math.min(2, Math.max(0, supplyDist - SUPPLY_RADIUS) / WEAR_FIELD);
-      u.hp = Math.max(1, u.hp - u.maxHp * WEAR_MOVE * sf * dt);
+      const floor = u.maxHp * (1 - MAX_WEAR_FRACTION);
+      if (u.hp > floor) u.hp = Math.max(floor, u.hp - u.maxHp * WEAR_MOVE * sf * dt);
     } else if (!u.engaged && u.hitFlash <= 0) {
       u.hp = Math.min(u.maxHp, u.hp + u.maxHp * HERO_REGEN * dt);
     }
@@ -3122,10 +3196,9 @@ function applyWear(state: BattleState, u: BattleUnit, moved: number, dt: number)
   const supplyFactor = 1 + Math.min(2, (supplyDist - SUPPLY_RADIUS) / WEAR_FIELD);
   const moveFactor = moved > 0.02 ? WEAR_MOVE : WEAR_IDLE;
   const loss = u.maxHp * moveFactor * supplyFactor * dt;
-  u.wear += loss;
-  if (loss <= 0) return;
-  u.hp -= loss;
-  if (u.hp <= 0 && u.alive) killByAttrition(state, u);
+  const floor = u.maxHp * (1 - MAX_WEAR_FRACTION);
+  if (u.hp > floor) u.hp = Math.max(floor, u.hp - loss);
+  u.wear = u.maxHp - u.hp;
 }
 
 // Base aliada (principal ou avançada operacional) mais próxima — a âncora logística.
@@ -3149,18 +3222,6 @@ function nearestFriendlyBase(
     }
   }
   return best;
-}
-
-// Baixa por desgaste: não paga recompensa a ninguém (ninguém "matou"), mas conta como
-// perda do dono — a unidade que definhou sai de campo como qualquer outra.
-function killByAttrition(state: BattleState, u: BattleUnit): void {
-  u.alive = false;
-  addEffect(state, u.domain === "aereo" ? "explosion" : "impact", u.x, u.y, u.radius * 1.4);
-  addEffect(state, "smoke", u.x, u.y, u.radius);
-  const cfg = u.side === "blue" ? state.blue : state.red;
-  cfg.losses += 1;
-  pushLog(state, u.side, "baixa", `${cfg.countryName} perde ${u.name} por desgaste.`);
-  if (u.hero) heroDied(state, u);
 }
 
 // Remove ordens cujo alvo explícito já foi destruído, para a força voltar ao
@@ -3420,10 +3481,115 @@ function autoGarrison(
   );
 }
 
+// TRIPULAÇÃO: blindados saem da fábrica SEM tripulação. Um fuzileiro produzido no
+// mesmo bloco caminha até o veículo e assume o posto; só então o tanque entra em combate.
+// É a corrente "infantaria primeiro, blindado depois" que o jogador precisa montar.
+function assignCrewTarget(state: BattleState, born: BattleUnit): boolean {
+  if (born.category !== "infantaria") return false;
+  const cfg = born.side === "blue" ? state.blue : state.red;
+  const moduleWidth = WORLD_W / 5;
+  const moduleOf = (x: number) => Math.max(0, Math.min(4, Math.floor(x / moduleWidth)));
+  let best: BattleUnit | null = null;
+  let bestD = Infinity;
+  for (const v of cfg.units) {
+    if (!v.alive || !v.unmanned || v.crewUnitId) continue;
+    if (moduleOf(v.x) !== moduleOf(born.x)) continue;
+    const d = dist(born.x, born.y, v.x, v.y);
+    if (d < bestD) {
+      bestD = d;
+      best = v;
+    }
+  }
+  if (!best) return false;
+  born.crewTargetId = best.id;
+  delete born.garrisonStructureId;
+  born.order = "manter";
+  born.goalX = best.x;
+  born.goalY = best.y;
+  pushLog(
+    state,
+    born.side,
+    "construcao",
+    `${born.groupLabel ?? "Fuzileiros"} segue para tripular ${best.name} — veículo aguardando.`,
+  );
+  return true;
+}
+
+function updateCrew(state: BattleState, u: BattleUnit, dt: number): boolean {
+  if (!u.crewTargetId) return false;
+  const cfg = u.side === "blue" ? state.blue : state.red;
+  const vehicle = cfg.units.find((v) => v.id === u.crewTargetId && v.alive);
+  if (!vehicle || !vehicle.unmanned) {
+    delete u.crewTargetId;
+    return false;
+  }
+  const d = dist(u.x, u.y, vehicle.x, vehicle.y);
+  if (d <= u.radius + vehicle.radius + 1.8) {
+    vehicle.unmanned = false;
+    vehicle.crewUnitId = u.id;
+    vehicle.order = "manter";
+    vehicle.goalX = vehicle.x;
+    vehicle.goalY = vehicle.y;
+    vehicle.holdAtGoal = true;
+    addEffect(state, "text", vehicle.x, vehicle.y - vehicle.radius - 2, 0, {
+      text: "TRIPULAÇÃO",
+      side: u.side,
+      ttl: 1.4,
+      remaining: 1.4,
+    });
+    pushLog(
+      state,
+      u.side,
+      "construcao",
+      `${vehicle.name} recebe tripulação — pronto para combate.`,
+    );
+    u.alive = false;
+    return true;
+  }
+  u.aim = Math.atan2(vehicle.y - u.y, vehicle.x - u.x);
+  moveToward(state, u, vehicle.x, vehicle.y, dt, 1);
+  return true;
+}
+
+// Varredura periódica: se um blindado ficou sem tripulação e há infantaria ociosa no
+// mesmo bloco, ela é destacada para assumir o veículo.
+function autoCrewTick(state: BattleState, side: Side): void {
+  const cfg = side === "blue" ? state.blue : state.red;
+  const moduleWidth = WORLD_W / 5;
+  const moduleOf = (x: number) => Math.max(0, Math.min(4, Math.floor(x / moduleWidth)));
+  for (const vehicle of cfg.units) {
+    if (!vehicle.alive || !vehicle.unmanned || vehicle.crewUnitId) continue;
+    let best: BattleUnit | null = null;
+    let bestD = Infinity;
+    for (const u of cfg.units) {
+      if (!u.alive || u.hero || u.builder || u.prodCardId) continue;
+      if (u.category !== "infantaria" || u.crewTargetId) continue;
+      if (u.engaged || u.surrendered || u.captive) continue;
+      if (u.order !== "manter" && u.order !== "defender") continue;
+      if (moduleOf(u.x) !== moduleOf(vehicle.x)) continue;
+      const d = dist(u.x, u.y, vehicle.x, vehicle.y);
+      if (d > 70 || d >= bestD) continue;
+      bestD = d;
+      best = u;
+    }
+    if (best) {
+      best.crewTargetId = vehicle.id;
+      delete best.garrisonStructureId;
+      best.order = "manter";
+      pushLog(
+        state,
+        side,
+        "construcao",
+        `${best.groupLabel ?? "Infantaria"} destacada para tripular ${vehicle.name}.`,
+      );
+    }
+  }
+}
+
 // PRODUÇÃO TERRITORIAL: o engenheiro postado num território aliado fabrica a fila de
-// peças designada pelo plano de guerra. Cada peça custa o MESMO Sov+efetivo de um
-// lançamento de carta — a fábrica transforma reserva em tropa, não cria do nada. A
-// peça nasce junto ao canteiro como pelotão próprio ("Tropa X"), em ordem de
+// peças designada pelo plano de guerra. A fábrica gasta Sov, mas NÃO consome a reserva
+// inicial de 200 homens: a peça nasce como tropa nova no campo, além do efetivo de
+// partida. Ela sai junto ao canteiro como pelotão próprio ("Tropa X"), em ordem de
 // guarnição: protege a posição até receber a próxima missão.
 function updateProduction(state: BattleState, u: BattleUnit, dt: number): boolean {
   const cfg = u.side === "blue" ? state.blue : state.red;
@@ -3439,13 +3605,59 @@ function updateProduction(state: BattleState, u: BattleUnit, dt: number): boolea
     return false;
   }
   if (!u.prodCardId && (u.prodQueue?.length ?? 0) === 0) {
-    delete u.prodTerritoryId;
-    return false;
+    if (u.prodRepeat && u.prodTemplate?.length) {
+      u.prodQueue = [...u.prodTemplate];
+    } else {
+      delete u.prodTerritoryId;
+      return false;
+    }
   }
   // Fora do canteiro: marcha até o centro do território.
   if (dist(u.x, u.y, territory.x, territory.y) > territory.radius) {
     u.aim = Math.atan2(territory.y - u.y, territory.x - u.x);
     moveToward(state, u, territory.x, territory.y, dt, 1);
+    return true;
+  }
+  // POSTO FIXO: vários engenheiros no mesmo canteiro ficavam empilhados no centro e a
+  // separação os jogava de um lado para o outro a cada quadro. Cada um recebe um posto
+  // estável num anel (ângulo áureo pelo índice), então a fábrica fica parada.
+  const peers = cfg.units.filter((x) => x.alive && x.prodTerritoryId === territory.id);
+  if (peers.length > 1) {
+    const idx = Math.max(0, peers.indexOf(u));
+    const angle = (idx * 2.39996) % (Math.PI * 2);
+    const postR = Math.max(2.5, territory.radius * 0.38);
+    const postX = territory.x + Math.cos(angle) * postR;
+    const postY = territory.y + Math.sin(angle) * postR;
+    if (dist(u.x, u.y, postX, postY) > 0.7) {
+      u.aim = Math.atan2(postY - u.y, postX - u.x);
+      moveToward(state, u, postX, postY, dt, 1);
+      return true;
+    }
+  }
+  // OBRA DA FÁBRICA: o engenheiro levanta a instalação antes de produzir. Cada
+  // engenheiro tem a sua — por isso três engenheiros no mesmo campo podem erguer
+  // fuzileiros, canhões e aeronaves lado a lado.
+  if ((state.config.troopRules ?? false) && (u.factoryBuildProgress ?? 100) < 100) {
+    u.factoryBuildTime ??= u.factoryType ? FACTORY_BUILD_SECONDS[u.factoryType] : 20;
+    u.factoryBuildProgress = Math.min(
+      100,
+      (u.factoryBuildProgress ?? 0) + (100 / Math.max(1, u.factoryBuildTime)) * dt,
+    );
+    addEffect(state, "build", u.x, u.y, u.radius * 2, { side: u.side });
+    if (u.factoryBuildProgress >= 100 && u.factoryType) {
+      addEffect(state, "text", u.x, u.y - u.radius - 2, 0, {
+        text: factoryLabel(u.factoryType).toUpperCase(),
+        side: u.side,
+        ttl: 1.6,
+        remaining: 1.6,
+      });
+      pushLog(
+        state,
+        u.side,
+        "construcao",
+        `${cfg.countryName} ergue a ${factoryLabel(u.factoryType)} em ${territory.name}.`,
+      );
+    }
     return true;
   }
   // Inicia a próxima peça da fila.
@@ -3461,15 +3673,23 @@ function updateProduction(state: BattleState, u: BattleUnit, dt: number): boolea
       pushLog(state, u.side, "evento", `${card?.name ?? next} não pode ser produzido aqui.`);
       return true;
     }
-    // A fábrica PARA quando o campo está cheio ou a reserva acabou — a fila espera,
-    // não se perde: quando houver efetivo/Sov de novo, a obra recomeça.
-    const men = (MEN_PER_UNIT[card.category] ?? 10) * Math.max(1, card.squad?.base ?? 1);
+    if (u.factoryType && factoryTypeForCard(next) !== u.factoryType) {
+      pushLog(
+        state,
+        u.side,
+        "construcao",
+        `${factoryLabel(u.factoryType)} não produz ${card.name}.`,
+      );
+      return true;
+    }
+    // A fábrica PARA quando o campo está cheio ou o Sov acabou — a fila espera, não
+    // se perde: quando houver Sov de novo, a obra recomeça. O efetivo NÃO é debitado:
+    // a peça é recruta novo da fábrica, somado aos 200 homens da mobilização.
+    const noSov = state.config.troopRules ?? false;
     const sov = effectiveCost(card, cfg.doctrine);
-    const troopRules = state.config.troopRules ?? false;
     if (aliveUnits(state, u.side) + 1 > MAX_UNITS_PER_SIDE) return true;
-    if (cfg.command < sov || (troopRules && cfg.troops < men)) return true;
-    cfg.command -= sov;
-    if (troopRules) cfg.troops = Math.max(0, cfg.troops - men);
+    if (!noSov && cfg.command < sov) return true;
+    if (!noSov) cfg.command -= sov;
     u.prodCardId = next;
     u.prodProgress = 0;
     pushLog(state, u.side, "construcao", `${cfg.countryName} inicia produção de ${card.name}.`);
@@ -3501,21 +3721,77 @@ function updateProduction(state: BattleState, u: BattleUnit, dt: number): boolea
   nu.goalY = nu.y;
   nu.holdAtGoal = true;
   nu.order = "manter";
+  const needsCrew = card.category === "blindado" || card.domain === "aereo";
+  if (needsCrew) nu.unmanned = true;
   cfg.units.push(nu);
   pushLog(
     state,
     u.side,
     "construcao",
-    `${cfg.countryName} conclui ${card.name} — ${groupLabel} pronto para ordens.`,
+    needsCrew
+      ? `${cfg.countryName} conclui ${card.name} — SEM tripulação, aguardando fuzileiros.`
+      : `${cfg.countryName} conclui ${card.name} — ${groupLabel} pronto para ordens.`,
   );
   // A ordem preditiva vence a guarnição padrão: se o jogador já programou o destino
-  // desta peça, ela nasce marchando. Sem ordem, infantaria procura uma arma pesada.
+  // desta peça, ela nasce marchando. Sem ordem, infantaria procura uma arma pesada
+  // ou, se houver blindado vazio no bloco, vai tripulá-lo.
   if (!applyPendingOrder(state, u, nu, card.id)) {
-    autoGarrison(state, u, nu, card.category);
+    if (!needsCrew && !assignCrewTarget(state, nu)) {
+      autoGarrison(state, u, nu, card.category);
+    }
   }
   delete u.prodCardId;
   delete u.prodProgress;
+  // FÁBRICA EM CICLO: só recomeça quando a fila inteira terminou; assim a ordem
+  // "fuzileiro, tanque" se repete sem duplicar as peças no meio do ciclo.
+  if (u.prodRepeat && (u.prodQueue?.length ?? 0) === 0 && u.prodTemplate?.length) {
+    u.prodQueue = [...u.prodTemplate];
+  }
   return true;
+}
+
+// TIPO DA FÁBRICA: a peça define a linha. O engenheiro que começa a fila com
+// fuzileiros levanta uma fábrica de infantaria; outro, com canhões, levanta a de
+// artilharia no MESMO campo. Um engenheiro não vira fábrica universal.
+export function factoryTypeForCard(cardId: string): FactoryType {
+  const card = militaryById(cardId);
+  if (!card) return "apoio";
+  if (card.category === "infantaria") return "infantaria";
+  if (card.category === "artilharia") return "artilharia";
+  if (card.category === "blindado") return "blindado";
+  if (card.domain === "aereo") return "aereo";
+  return "apoio";
+}
+
+export function factoryLabel(type: FactoryType): string {
+  switch (type) {
+    case "infantaria":
+      return "Fábrica de Fuzileiros";
+    case "artilharia":
+      return "Fábrica de Canhões";
+    case "blindado":
+      return "Fábrica de Blindados";
+    case "aereo":
+      return "Fábrica de Aeronaves";
+    default:
+      return "Fábrica de Apoio";
+  }
+}
+
+const FACTORY_BUILD_SECONDS: Record<FactoryType, number> = {
+  infantaria: 18,
+  artilharia: 24,
+  blindado: 30,
+  aereo: 30,
+  apoio: 20,
+};
+
+/** Garante que o engenheiro tenha uma obra de fábrica do seu tipo. Não reinicia uma
+ *  fábrica já pronta: o especialista que assume o canteiro herda a estrutura. */
+function ensureFactory(u: BattleUnit): void {
+  if (!u.factoryType || u.factoryBuildProgress !== undefined) return;
+  u.factoryBuildProgress = 0;
+  u.factoryBuildTime = FACTORY_BUILD_SECONDS[u.factoryType];
 }
 
 // Designa a missão de produção de um conjunto de unidades (só engenheiros com
@@ -3527,20 +3803,107 @@ export function setProduction(
   sel: { groupId?: string; unitId?: string },
   cardIds: string[],
   territoryId?: string,
+  repeat = false,
 ): number {
   const targets = unitsForSelection(state, side, sel).filter(
     (u) => u.alive && u.builder && u.producer?.length,
   );
   let assigned = 0;
   for (const u of targets) {
-    const queue = cardIds.filter((id) => u.producer?.some((p) => p.cardId === id));
+    const allowed = cardIds.filter((id) => u.producer?.some((p) => p.cardId === id));
+    const firstType = allowed[0] ? factoryTypeForCard(allowed[0]!) : undefined;
+    if (firstType && !u.factoryType) u.factoryType = firstType;
+    ensureFactory(u);
+    const queue = u.factoryType
+      ? allowed.filter((id) => factoryTypeForCard(id) === u.factoryType)
+      : allowed;
+    if (allowed.length > 0 && queue.length === 0 && u.factoryType) {
+      pushLog(
+        state,
+        side,
+        "construcao",
+        `${factoryLabel(u.factoryType)} não produz ${allowed
+          .map((id) => militaryById(id)?.name ?? id)
+          .join(", ")}.`,
+      );
+      continue;
+    }
     u.prodQueue = [...queue];
+    u.prodRepeat = repeat;
+    if (repeat && queue.length > 0) u.prodTemplate = [...queue];
+    else delete u.prodTemplate;
     if (territoryId) u.prodTerritoryId = territoryId;
     delete u.prodCardId;
     delete u.prodProgress;
     if (queue.length > 0 || territoryId) assigned += 1;
   }
   return assigned;
+}
+
+/** ACRESCENTA uma peça à fila sem cancelar a obra em andamento. É o gesto do jogador
+ *  montando a linha: "mais um fuzileiro", "agora um tanque". */
+export function addProduction(
+  state: BattleState,
+  side: Side,
+  sel: { groupId?: string; unitId?: string },
+  cardId: string,
+  territoryId?: string,
+  repeat?: boolean,
+): number {
+  const targets = unitsForSelection(state, side, sel).filter(
+    (u) => u.alive && u.builder && u.producer?.some((p) => p.cardId === cardId),
+  );
+  let assigned = 0;
+  const type = factoryTypeForCard(cardId);
+  for (const u of targets) {
+    if (!u.factoryType) u.factoryType = type;
+    ensureFactory(u);
+    if (u.factoryType !== type) {
+      pushLog(
+        state,
+        side,
+        "construcao",
+        `${factoryLabel(u.factoryType)} não produz ${militaryById(cardId)?.name ?? cardId}.`,
+      );
+      continue;
+    }
+    if (territoryId && u.prodTerritoryId && u.prodTerritoryId !== territoryId) {
+      // Mudou de canteiro: a obra anterior não continua no ar.
+      delete u.prodCardId;
+      delete u.prodProgress;
+      u.prodQueue = [];
+    }
+    if (territoryId) u.prodTerritoryId = territoryId;
+    u.prodQueue = [...(u.prodQueue ?? []), cardId];
+    if (repeat !== undefined) u.prodRepeat = repeat;
+    if (u.prodRepeat) {
+      u.prodTemplate = [...(u.prodCardId ? [u.prodCardId] : []), ...(u.prodQueue ?? [])];
+    }
+    assigned += 1;
+  }
+  return assigned;
+}
+
+/** Liga/desliga o ciclo da fábrica sem tocar na fila atual. */
+export function setProductionRepeat(
+  state: BattleState,
+  side: Side,
+  sel: { groupId?: string; unitId?: string },
+  repeat: boolean,
+): number {
+  const targets = unitsForSelection(state, side, sel).filter(
+    (u) => u.alive && u.builder && u.producer?.length,
+  );
+  for (const u of targets) {
+    ensureFactory(u);
+    u.prodRepeat = repeat;
+    if (repeat) {
+      u.prodTemplate = [...(u.prodCardId ? [u.prodCardId] : []), ...(u.prodQueue ?? [])];
+    } else {
+      delete u.prodTemplate;
+    }
+  }
+  return targets.length;
 }
 
 /** ESPECIALISTA ASSUME A FÁBRICA: o engenheiro especializado (canhão/blindado) toma
@@ -3722,8 +4085,10 @@ function updateBuilder(state: BattleState, u: BattleUnit, dt: number): boolean {
     return true;
   }
 
-  // 2. Ocioso: caminha até uma base aliada danificada próxima para repará-la.
-  if (!u.buildTerritoryId) {
+  // 2. Ocioso: caminha até uma base aliada danificada próxima para repará-la. Um
+  // engenheiro já comprometido com um canteiro NÃO larga a obra a cada arranhão numa
+  // base vizinha — esse vaivém era uma das causas da marcha sem rumo.
+  if (!u.buildTerritoryId && !u.buildReservedId) {
     const hurt = nearestDamagedAlly(state, u, 34);
     if (hurt && dist(u.x, u.y, hurt.x, hurt.y) > u.range + hurt.radius) {
       u.aim = Math.atan2(hurt.y - u.y, hurt.x - u.x);
@@ -5133,6 +5498,21 @@ function inWater(arena: Arena, x: number, y: number): boolean {
   return false;
 }
 
+/** Ponto de terra firme mais próximo: nenhuma tropa terrestre nasce dentro do rio.
+ *  Procura em anéis crescentes até achar margem seca (fora de pontes também). */
+function nearestLand(arena: Arena, x: number, y: number): { x: number; y: number } {
+  if (!inWater(arena, x, y)) return { x, y };
+  for (let r = 1; r <= 16; r += 1) {
+    for (let i = 0; i < 24; i++) {
+      const a = (i / 24) * Math.PI * 2;
+      const nx = clamp(x + Math.cos(a) * r, WORLD_X_MIN, WORLD_X_MAX);
+      const ny = clamp(y + Math.sin(a) * r, WORLD_Y_MIN, WORLD_Y_MAX);
+      if (!inWater(arena, nx, ny)) return { x: nx, y: ny };
+    }
+  }
+  return { x, y };
+}
+
 /** A linha reta até o destino corta água fora de uma ponte? Serve para a tropa
  *  esperar na margem em vez de insistir contra o rio quando não há travessia. */
 function pathHitsWater(arena: Arena, ux: number, uy: number, tx: number, ty: number): boolean {
@@ -5291,6 +5671,11 @@ function moveToward(
   const dy = goalY - u.y;
   const d = Math.hypot(dx, dy);
   if (d < 0.6) return;
+  // MARCHA ESTRATÉGICA: deslocamentos longos são lentos (minutos), enquanto o
+  // combate próximo mantém a velocidade tática. É o que dá tempo ao adversário
+  // produzir enquanto a coluna avança.
+  const marching = d > 8 && !u.engaged && !u.builder && !u.crewTargetId;
+  const pace = marching ? (state.config.strategicMarchScale ?? 1) : 1;
   // CONTORNO DE EMERGÊNCIA: quando o detector marca a unidade como travada, ela anda
   // em diagonal lateral por alguns instantes em vez de insistir na parede. É o que tira
   // a tropa do "canto" (obstáculo + separação + curva do rio) que a prendia.
@@ -5300,7 +5685,7 @@ function moveToward(
     const nx = (dx / d) * 0.35 + perp.x * s;
     const ny = (dy / d) * 0.35 + perp.y * s;
     const nl = Math.hypot(nx, ny) || 1;
-    const step = stepSpeed(u, u.speed * gain * slow, dt, d);
+    const step = stepSpeed(u, u.speed * gain * slow * pace, dt, d);
     advanceGround(state, u, (nx / nl) * step, (ny / nl) * step);
     return;
   }
@@ -5316,12 +5701,12 @@ function moveToward(
       const s =
         u.stallSign ?? (Math.sign(perp.x * (blocked.x - u.x) + perp.y * (blocked.y - u.y)) || 1);
       u.stallSign = s;
-      const step = stepSpeed(u, u.speed * gain * slow, dt, d);
+      const step = stepSpeed(u, u.speed * gain * slow * pace, dt, d);
       advanceGround(state, u, perp.x * step * s, perp.y * step * s);
       return;
     }
   }
-  const step = stepSpeed(u, u.speed * gain * slow, dt, d);
+  const step = stepSpeed(u, u.speed * gain * slow * pace, dt, d);
   advanceGround(state, u, (dx / d) * step, (dy / d) * step);
 }
 
@@ -5518,6 +5903,8 @@ function hasActiveBase(state: BattleState, side: Side): boolean {
 // viva em campo e não tem base avançada operacional gerando renda. Nesse estado ele não
 // pode mais influenciar a partida — é a derrota por exaustão de recursos.
 function sideIsBankrupt(state: BattleState, side: Side): boolean {
+  // No teatro de soldados não existe Sov: a derrota é por aniquilação, não por caixa.
+  if (state.config.troopRules) return false;
   const cfg = side === "blue" ? state.blue : state.red;
   const cheapest = cfg.deck.hand.reduce(
     (min, h) => Math.min(min, effectiveCost(cardById(h.cardId), cfg.doctrine)),

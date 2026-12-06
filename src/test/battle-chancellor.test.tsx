@@ -69,7 +69,7 @@ describe("arsenal do chanceler", () => {
       </ProfileProvider>,
     );
     fireEvent.click(screen.getByRole("button", { name: /Iniciar operação/ }));
-    fireEvent.click(screen.getByRole("button", { name: /^Comandos/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^Comando Global/ }));
     fireEvent.click(screen.getByTestId("command-mode-chanceler"));
 
     fireEvent.keyDown(window, { key: "e" });
@@ -90,7 +90,7 @@ describe("arsenal do chanceler", () => {
       </ProfileProvider>,
     );
     fireEvent.click(screen.getByRole("button", { name: /Iniciar operação/ }));
-    fireEvent.click(screen.getByRole("button", { name: /^Comandos/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^Comando Global/ }));
     fireEvent.click(screen.getByTestId("command-mode-chanceler"));
 
     expect(screen.getByTestId("chancellor-panel")).toBeInTheDocument();

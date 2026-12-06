@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { arenaById, commanders, startingDeck } from "@/game/battle/catalog";
 import {
+  addProduction,
   createBattle,
   deploy,
   holdsStrategic,
@@ -9,6 +10,7 @@ import {
   queueProductionOrder,
   setBridgeMission,
   setProduction,
+  setProductionRepeat,
   stepBattle,
   takeoverProduction,
 } from "@/game/battle/engine";
@@ -84,8 +86,8 @@ describe("produção territorial", () => {
     // Nasceu como pelotão próprio em guarnição.
     expect(produced[0]!.order).toBe("manter");
     expect(produced[0]!.groupLabel).toMatch(/^Tropa /);
-    // Custou efetivo (homens) — a fábrica não cria do nada.
-    expect(state.blue.troops).toBeLessThan(troopsBefore);
+    // A fábrica NÃO debita a reserva de 200: a peça é tropa nova somada ao campo.
+    expect(state.blue.troops).toBe(troopsBefore);
     expect(state.blue.units.filter((u) => u.alive).length).toBeGreaterThan(unitsBefore);
   });
 
@@ -208,7 +210,8 @@ describe("produção territorial", () => {
       const eng = place(state, "blue", "inf-engenheiro", terr.x, terr.y);
       setProduction(state, "blue", { unitId: eng.id }, ["inf-fuzileiros"], terr.id);
     }
-    for (let i = 0; i < 100; i++) {
+    // A fábrica leva 18s para ficar de pé; só depois a produção começa.
+    for (let i = 0; i < 400; i++) {
       stepBattle(withNode, 1 / 10);
       stepBattle(withoutNode, 1 / 10);
     }
@@ -219,7 +222,7 @@ describe("produção territorial", () => {
 
   it("fila respeita a ordem: tanque (60s) só conclui depois do prazo", () => {
     const state = createBattle(testConfig());
-    const eng = place(state, "blue", "inf-engenheiro", 0, 0);
+    const eng = place(state, "blue", "inf-eng-blindado", 0, 0);
     const terr = ownedTerritory(state, "blue");
     eng.x = terr.x;
     eng.y = terr.y;
@@ -342,5 +345,47 @@ describe("defesas de terreno", () => {
     const redHp = red.hp;
     for (let i = 0; i < 40; i++) stepBattle(state, 0.1);
     expect(red.hp).toBeLessThan(redHp);
+  });
+
+  it("blindado sai sem tripulação e o fuzileiro de outra fábrica vai assumi-lo", () => {
+    const state = createBattle(testConfig());
+    const terr = ownedTerritory(state, "blue");
+    // DUAS FÁBRICAS no mesmo campo: um engenheiro levanta a de blindados, outro a de
+    // fuzileiros. O tanque nasce vazio; o fuzileiro da fábrica vizinha o tripula.
+    const engArmor = place(state, "blue", "inf-eng-blindado", terr.x - 4, terr.y);
+    const engInf = place(state, "blue", "inf-engenheiro", terr.x + 4, terr.y);
+    for (const u of state.blue.units) {
+      if (u.id !== engArmor.id && u.id !== engInf.id) u.alive = false;
+    }
+    state.blue.units = state.blue.units.filter((u) => u.alive);
+    setProduction(state, "blue", { unitId: engArmor.id }, ["bld-tanque"], terr.id);
+    setProduction(state, "blue", { unitId: engInf.id }, ["inf-fuzileiros"], terr.id, true);
+
+    let tank: BattleUnit | undefined;
+    for (let i = 0; i < 60 * 140; i++) {
+      stepBattle(state, 1 / 10);
+      tank = state.blue.units.find((u) => u.alive && u.cardId === "bld-tanque");
+      if (tank && !tank.unmanned) break;
+    }
+    expect(tank).toBeTruthy();
+    expect(tank!.unmanned).toBe(false);
+    expect(tank!.crewUnitId).toBeTruthy();
+    expect(engArmor.factoryType).toBe("blindado");
+    expect(engInf.factoryType).toBe("infantaria");
+  });
+
+  it("fábrica em ciclo repete a fila e produz sem nova ordem", () => {
+    const state = createBattle(testConfig());
+    const terr = ownedTerritory(state, "blue");
+    const eng = place(state, "blue", "inf-engenheiro", terr.x, terr.y);
+    addProduction(state, "blue", { unitId: eng.id }, "inf-fuzileiros", terr.id);
+    setProductionRepeat(state, "blue", { unitId: eng.id }, true);
+
+    for (let i = 0; i < 60 * 100; i++) stepBattle(state, 1 / 10);
+    const produced = state.blue.units.filter(
+      (u) => u.alive && u.cardId === "inf-fuzileiros" && u.groupLabel?.startsWith("Tropa"),
+    );
+    expect(produced.length).toBeGreaterThanOrEqual(2);
+    expect(eng.prodRepeat).toBe(true);
   });
 });

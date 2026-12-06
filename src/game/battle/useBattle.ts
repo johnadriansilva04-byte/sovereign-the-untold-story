@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 
 import { aiTick } from "@/game/battle/ai";
-import { cardById } from "@/game/battle/catalog";
+import { cardById, unitsPerDeploy } from "@/game/battle/catalog";
 import { buildCommanderContext } from "@/game/battle/llm";
 import {
   applyAction,
@@ -19,6 +19,7 @@ import {
   type DeployRequest,
 } from "@/game/battle/engine";
 import { requestCommanderDecision } from "@/game/battle/commanderFn";
+import { MEN_PER_UNIT } from "@/game/battle/troops";
 import type {
   BattleConfig,
   BattleResult,
@@ -78,6 +79,8 @@ export interface UseBattle {
   restart: () => void;
   cardMeta: (cardId: string) => Card;
   costOf: (cardId: string) => number;
+  /** Homens que a carta tira do efetivo (0 para apoio). */
+  menOf: (cardId: string) => number;
 }
 
 export function useBattle(
@@ -393,6 +396,15 @@ export function useBattle(
     (cardId: string) => effectiveCost(cardById(cardId), doctrine),
     [doctrine],
   );
+  const menOf = useCallback(
+    (cardId: string) => {
+      const card = cardById(cardId);
+      if (card.kind !== "militar") return 0;
+      const force = Math.max(1, unitsPerDeploy(stateRef.current[local].cardLevels?.[cardId] ?? 1));
+      return (MEN_PER_UNIT[card.category] ?? 10) * Math.max(1, card.squad?.base ?? 1) * force;
+    },
+    [local],
+  );
 
   return {
     state,
@@ -416,6 +428,7 @@ export function useBattle(
     restart,
     cardMeta,
     costOf,
+    menOf,
   };
 }
 

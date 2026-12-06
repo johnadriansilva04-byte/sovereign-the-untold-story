@@ -237,17 +237,17 @@ function cloneArena(arena: Arena): Arena {
  */
 export function buildLiveConfig(input: LiveConfigInput): BattleConfig {
   const arena = cloneArena(arenaByTerrain(input.terrain));
-  // REGRA DO CHANCELER: cada batalha tem UM único chanceler, e o modo ALTERNA entre
-  // proteger o nosso ("defender") e caçar o do adversário ("capturar"). Aqui a paridade
-  // da semente decide o modo — os dois clientes chegam ao MESMO resultado.
+  // REGRA DO CHANCELER: os DOIS lados entram com seu chanceler no posto de comando.
+  // O primeiro que cair encerra a partida — cada cliente acompanha o seu no HUD.
   const mode: ChancellorMode = input.seed % 2 === 1 ? "capturar" : "defender";
-  const chancellorSide: Side = mode === "defender" ? "blue" : "red";
-  const base = arena.structures.find(
-    (s) => s.side === chancellorSide && s.kind === "base-principal",
-  );
-  const post = base
-    ? { x: base.x, y: base.y }
-    : { x: HOME_POINT[chancellorSide].x, y: HOME_POINT[chancellorSide].y };
+  const postFor = (side: Side) => {
+    const base = arena.structures.find((s) => s.side === side && s.kind === "base-principal");
+    return base
+      ? { x: base.x, y: base.y }
+      : { x: HOME_POINT[side].x, y: HOME_POINT[side].y };
+  };
+  const bluePost = postFor("blue");
+  const redPost = postFor("red");
   return {
     id: `pvp-live-${input.seed}`,
     missionName: `PvP · ${input.host.name} × ${input.guest.name}`,
@@ -258,7 +258,10 @@ export function buildLiveConfig(input: LiveConfigInput): BattleConfig {
     blue: { ...sideConfig(input.host), countryId: "pvp-host" },
     red: { ...sideConfig(input.guest), countryId: "pvp-guest" },
     seed: input.seed,
-    heroSetup: [{ side: chancellorSide, status: "livre", x: post.x, y: post.y }],
+    heroSetup: [
+      { side: "blue", status: "livre", x: bluePost.x, y: bluePost.y },
+      { side: "red", status: "livre", x: redPost.x, y: redPost.y },
+    ],
     chancellorMode: mode,
     heroDecisive: true,
   };

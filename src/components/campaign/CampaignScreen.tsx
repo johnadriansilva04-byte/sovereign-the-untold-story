@@ -21,6 +21,7 @@ import {
 import { cn } from "@/lib/utils";
 import { GameShell } from "@/components/game/shell";
 import { CampaignBackdrop } from "@/components/campaign/CampaignBackdrop";
+import { CampaignIntro } from "@/components/campaign/CampaignIntro";
 import { StoryBook, type StoryPage } from "@/components/campaign/StoryBook";
 import { CardFace } from "@/components/campaign/CardFace";
 import { CardArt } from "@/components/battle/CardArt";
@@ -29,6 +30,9 @@ import { ChancellorScreen } from "@/components/campaign/ChancellorScreen";
 import { BattleScreen } from "@/components/battle/BattleScreen";
 import { analyzeForce, suggestForce } from "@/components/battle/ForceReadiness";
 import { CollectionScreen } from "@/components/progress/CollectionScreen";
+import { CountUp } from "@/components/fx/CountUp";
+import { Frame } from "@/components/fx/Frame";
+import { VictoryBurst } from "@/components/fx/VictoryBurst";
 import { chapters } from "@/game/campaign";
 import { commanders } from "@/game/battle/catalog";
 import { buildBattleConfig, enemyScalingForChapter, missionById } from "@/game/battle/missions";
@@ -300,11 +304,14 @@ export function CampaignScreen() {
     if (view.kind === "cardUnlock") {
       return (
         <GameShell full>
-          <CardUnlockScreen
-            cards={newCards}
-            chapterLabel={`${chapter?.act ?? ""} · Capítulo ${meta.number}`}
-            onNext={afterCards}
-          />
+          <CampaignBackdrop />
+          <div className="relative z-10 h-full">
+            <CardUnlockScreen
+              cards={newCards}
+              chapterLabel={`${chapter?.act ?? ""} · Capítulo ${meta.number}`}
+              onNext={afterCards}
+            />
+          </div>
         </GameShell>
       );
     }
@@ -312,30 +319,36 @@ export function CampaignScreen() {
     if (view.kind === "levelUp") {
       return (
         <GameShell full>
-          <LevelUpScreen levelUps={levelUps} onNext={toStory} />
+          <CampaignBackdrop />
+          <div className="relative z-10 h-full">
+            <LevelUpScreen levelUps={levelUps} onNext={toStory} />
+          </div>
         </GameShell>
       );
     }
 
     return (
       <GameShell full>
-        <VerdictScreen
-          won={won}
-          draw={view.result.outcome === "empate"}
-          chapterTitle={chapter?.title ?? ""}
-          chapterLabel={`${chapter?.act ?? ""} · Capítulo ${meta.number}`}
-          terrain={mission?.terrain ?? "Cidade"}
-          result={view.result}
-          decisionLabel={
-            decisionOption(view.chapterId, profile.decisions[view.chapterId] ?? "")?.label
-          }
-          reward={view.reward}
-          gearName={gearById(loot.gearId)?.name}
-          onNext={afterVerdict}
-          onRetry={() => enterChapter(view.chapterId)}
-          onMap={() => setView({ kind: "overview" })}
-          onArmory={() => setView({ kind: "chanceler" })}
-        />
+        <CampaignBackdrop />
+        <div className="relative z-10 h-full">
+          <VerdictScreen
+            won={won}
+            draw={view.result.outcome === "empate"}
+            chapterTitle={chapter?.title ?? ""}
+            chapterLabel={`${chapter?.act ?? ""} · Capítulo ${meta.number}`}
+            terrain={mission?.terrain ?? "Cidade"}
+            result={view.result}
+            decisionLabel={
+              decisionOption(view.chapterId, profile.decisions[view.chapterId] ?? "")?.label
+            }
+            reward={view.reward}
+            gearName={gearById(loot.gearId)?.name}
+            onNext={afterVerdict}
+            onRetry={() => enterChapter(view.chapterId)}
+            onMap={() => setView({ kind: "overview" })}
+            onArmory={() => setView({ kind: "chanceler" })}
+          />
+        </div>
       </GameShell>
     );
   }
@@ -359,50 +372,55 @@ export function CampaignScreen() {
 
     return (
       <GameShell full>
-        <StoryBook
-          chapterLabel={`${chapter?.act ?? ""} · Capítulo ${meta.number}`}
-          title={chapter?.title ?? ""}
-          place={mission?.terrain}
-          era={chapter?.era}
-          pages={pages}
-        >
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                onClick={() => setView({ kind: "overview" })}
-                className="border border-border px-5 py-2 font-mono text-xs uppercase tracking-[0.2em] text-muted-foreground transition hover:text-foreground"
-              >
-                Voltar ao mapa
-              </button>
-              {won && (
-                <Link
-                  to="/multiplayer"
-                  className="border border-primary px-5 py-2 font-mono text-xs uppercase tracking-[0.2em] text-primary transition hover:bg-primary/10"
-                >
-                  Levar legado ao 1v1 · {legacy.rank.name}
-                </Link>
-              )}
-              {nextMeta && (
+        <CampaignBackdrop />
+        <div className="relative z-10 h-full">
+          <StoryBook
+            chapterLabel={`${chapter?.act ?? ""} · Capítulo ${meta.number}`}
+            title={chapter?.title ?? ""}
+            place={mission?.terrain}
+            era={chapter?.era}
+            pages={pages}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <button
-                  onClick={() => enterChapter(nextMeta.id)}
-                  className="border border-primary px-5 py-2 font-mono text-xs uppercase tracking-[0.2em] text-primary transition hover:bg-primary/10"
+                  onClick={() => setView({ kind: "overview" })}
+                  className="border border-border px-5 py-2 font-mono text-xs uppercase tracking-[0.2em] text-muted-foreground transition hover:text-foreground"
                 >
-                  Escolher cartas
+                  Voltar ao mapa
                 </button>
-              )}
+                {won && (
+                  <Link
+                    to="/multiplayer"
+                    className="border border-primary px-5 py-2 font-mono text-xs uppercase tracking-[0.2em] text-primary transition hover:bg-primary/10"
+                  >
+                    Levar legado ao 1v1 · {legacy.rank.name}
+                  </Link>
+                )}
+                {nextMeta && (
+                  <button
+                    onClick={() => enterChapter(nextMeta.id)}
+                    className="border border-primary px-5 py-2 font-mono text-xs uppercase tracking-[0.2em] text-primary transition hover:bg-primary/10"
+                  >
+                    Escolher cartas
+                  </button>
+                )}
+              </div>
+              <button
+                onClick={() =>
+                  nextMeta ? enterChapter(nextMeta.id) : setView({ kind: "overview" })
+                }
+                className="btn-shine bg-primary px-8 py-3 font-mono text-sm uppercase tracking-[0.2em] text-primary-foreground shadow-brass transition hover:brightness-110"
+              >
+                {won
+                  ? nextChapter
+                    ? `Próxima missão · ${nextChapter.title}`
+                    : "Concluir campanha"
+                  : "Tentar de novo"}
+              </button>
             </div>
-            <button
-              onClick={() => (nextMeta ? enterChapter(nextMeta.id) : setView({ kind: "overview" }))}
-              className="bg-primary px-8 py-3 font-mono text-sm uppercase tracking-[0.2em] text-primary-foreground shadow-brass transition hover:brightness-110"
-            >
-              {won
-                ? nextChapter
-                  ? `Próxima missão · ${nextChapter.title}`
-                  : "Concluir campanha"
-                : "Tentar de novo"}
-            </button>
-          </div>
-        </StoryBook>
+          </StoryBook>
+        </div>
       </GameShell>
     );
   }
@@ -476,23 +494,44 @@ function VerdictScreen({
   ];
 
   return (
-    <div className="mx-auto flex h-full w-full max-w-3xl flex-col items-center justify-center gap-4 px-4 py-4 text-center [@media(max-height:560px)]:gap-2 [@media(max-height:560px)]:py-1">
-      <p className="label-mono text-primary">{chapterLabel}</p>
+    <div className="relative mx-auto flex h-full w-full max-w-3xl flex-col items-center justify-center gap-4 px-4 py-4 text-center [@media(max-height:560px)]:gap-2 [@media(max-height:560px)]:py-1">
+      {won && <VictoryBurst />}
+      <div
+        aria-hidden
+        className={cn(
+          "pointer-events-none absolute left-1/2 top-1/2 -z-10 h-[520px] w-[520px] -translate-x-1/2 -translate-y-1/2 rounded-full blur-3xl",
+          won ? "bg-fact/15" : draw ? "bg-primary/10" : "bg-destructive/15",
+        )}
+      />
+      <p className="label-mono flex items-center gap-2 text-primary">
+        <span className="h-px w-8 bg-primary/60" />
+        {chapterLabel}
+        <span className="h-px w-8 bg-primary/60" />
+      </p>
 
       <div
         className={cn(
-          "animate-verdict flex flex-col items-center gap-2",
+          "animate-verdict relative flex flex-col items-center gap-2",
           !won && !draw && "animate-verdict-shake",
         )}
       >
-        <h1
-          className={cn(
-            "font-display text-7xl font-black uppercase leading-none sm:text-8xl [@media(max-height:560px)]:text-5xl",
-            tone,
-          )}
-        >
-          {headline}
-        </h1>
+        <div className="relative">
+          <span
+            aria-hidden
+            className="pointer-events-none absolute inset-0 flex items-center justify-center font-display text-7xl font-black uppercase leading-none text-transparent sm:text-8xl [@media(max-height:560px)]:text-5xl"
+            style={{ WebkitTextStroke: "1px oklch(0.82 0.14 82 / 0.22)" }}
+          >
+            {headline}
+          </span>
+          <h1
+            className={cn(
+              "relative font-display text-7xl font-black uppercase leading-none sm:text-8xl [@media(max-height:560px)]:text-5xl",
+              tone,
+            )}
+          >
+            {headline}
+          </h1>
+        </div>
         <p className="font-mono text-[11px] uppercase tracking-[0.2em] text-muted-foreground">
           {chapterTitle} · {terrain} · {Math.round(result.duration)}s
         </p>
@@ -590,10 +629,18 @@ function CardUnlockScreen({
   onNext: () => void;
 }) {
   return (
-    <div className="mx-auto flex h-full w-full max-w-3xl flex-col items-center justify-center gap-5 px-4 py-4 text-center [@media(max-height:560px)]:gap-2">
+    <div className="relative mx-auto flex h-full w-full max-w-3xl flex-col items-center justify-center gap-5 px-4 py-4 text-center [@media(max-height:560px)]:gap-2">
+      <div
+        aria-hidden
+        className="pointer-events-none absolute left-1/2 top-1/2 -z-10 h-[420px] w-[420px] -translate-x-1/2 -translate-y-1/2 rounded-full bg-ai/15 blur-3xl"
+      />
       <div className="animate-rise">
-        <p className="label-mono text-primary">{chapterLabel}</p>
-        <p className="mt-1 font-display text-4xl font-black uppercase leading-none text-fact [@media(max-height:560px)]:text-2xl">
+        <p className="label-mono flex items-center justify-center gap-2 text-primary">
+          <span className="h-px w-6 bg-primary/60" />
+          {chapterLabel}
+          <span className="h-px w-6 bg-primary/60" />
+        </p>
+        <p className="text-brass mt-1 font-display text-4xl font-black uppercase leading-none [@media(max-height:560px)]:text-2xl">
           {cards.length > 1 ? "Cartas desbloqueadas" : "Carta desbloqueada"}
         </p>
         <p className="mt-1 font-serif text-sm italic text-foreground/80">
@@ -603,13 +650,15 @@ function CardUnlockScreen({
 
       <div className="flex flex-wrap items-start justify-center gap-4">
         {cards.map((id) => (
-          <CardFace key={id} cardId={id} level={1} />
+          <div key={id} className="animate-card-flip drop-shadow-[0_0_24px_oklch(0.64_0.055_200/0.35)]">
+            <CardFace cardId={id} level={1} />
+          </div>
         ))}
       </div>
 
       <button
         onClick={onNext}
-        className="bg-primary px-8 py-3 font-mono text-sm uppercase tracking-[0.2em] text-primary-foreground shadow-brass transition hover:brightness-110 [@media(max-height:560px)]:py-2"
+        className="btn-shine bg-primary px-8 py-3 font-mono text-sm uppercase tracking-[0.2em] text-primary-foreground shadow-brass transition hover:brightness-110 [@media(max-height:560px)]:py-2"
       >
         Coletar
       </button>
@@ -622,10 +671,14 @@ function CardUnlockScreen({
 // ---------------------------------------------------------------------------
 function LevelUpScreen({ levelUps, onNext }: { levelUps: LevelUpInfo[]; onNext: () => void }) {
   return (
-    <div className="mx-auto flex h-full w-full max-w-3xl flex-col items-center justify-center gap-5 px-4 py-4 text-center [@media(max-height:560px)]:gap-2">
+    <div className="relative mx-auto flex h-full w-full max-w-3xl flex-col items-center justify-center gap-5 px-4 py-4 text-center [@media(max-height:560px)]:gap-2">
+      <div
+        aria-hidden
+        className="pointer-events-none absolute left-1/2 top-1/2 -z-10 h-[420px] w-[420px] -translate-x-1/2 -translate-y-1/2 rounded-full bg-primary/15 blur-3xl"
+      />
       <div className="animate-level-burst">
         <p className="label-mono text-primary">Promoção de campo</p>
-        <p className="mt-1 font-display text-4xl font-black uppercase leading-none [@media(max-height:560px)]:text-2xl">
+        <p className="text-brass mt-1 font-display text-4xl font-black uppercase leading-none [@media(max-height:560px)]:text-2xl">
           Nível aumentado
         </p>
       </div>
@@ -643,7 +696,7 @@ function LevelUpScreen({ levelUps, onNext }: { levelUps: LevelUpInfo[]; onNext: 
 
       <button
         onClick={onNext}
-        className="bg-primary px-8 py-3 font-mono text-sm uppercase tracking-[0.2em] text-primary-foreground shadow-brass transition hover:brightness-110 [@media(max-height:560px)]:py-2"
+        className="btn-shine bg-primary px-8 py-3 font-mono text-sm uppercase tracking-[0.2em] text-primary-foreground shadow-brass transition hover:brightness-110 [@media(max-height:560px)]:py-2"
       >
         Continuar
       </button>
@@ -724,14 +777,22 @@ function CampaignOverview({
   return (
     <>
       <CampaignBackdrop />
+      {currentChapter && currentMeta && (
+        <CampaignIntro
+          act={currentChapter.act}
+          number={currentMeta.number}
+          title={currentChapter.title}
+        />
+      )}
 
       <div className="relative z-10 mx-auto flex h-full min-h-0 w-full max-w-6xl flex-col gap-2 overflow-hidden px-3 py-2 sm:gap-3 sm:px-4 sm:py-3 [@media(max-height:560px)]:gap-1.5 [@media(max-height:560px)]:py-1.5">
         <header className="flex shrink-0 items-start justify-between gap-2 sm:items-end sm:gap-x-4">
           <div className="min-w-0">
-            <p className="label-mono text-primary [@media(max-width:360px)]:hidden">
+            <p className="label-mono flex items-center gap-2 text-primary [@media(max-width:360px)]:hidden">
+              <span className="h-px w-6 bg-primary/70" />
               Campanha · mesa de operações
             </p>
-            <h1 className="mt-0.5 font-display text-3xl font-black uppercase leading-none sm:text-4xl lg:text-5xl [@media(max-height:600px)]:text-2xl [@media(max-height:560px)]:text-2xl">
+            <h1 className="text-brass-shine mt-0.5 font-display text-3xl font-black uppercase leading-none sm:text-4xl lg:text-5xl [@media(max-height:600px)]:text-2xl [@media(max-height:560px)]:text-2xl">
               A guerra continua
             </h1>
             <p className="mt-1 hidden max-w-2xl text-xs leading-snug text-muted-foreground sm:block sm:text-sm [@media(max-height:500px)]:hidden">
@@ -742,10 +803,14 @@ function CampaignOverview({
 
           <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10px] uppercase tracking-wider">
             <span className="hud-panel hidden px-2.5 py-1.5 text-muted-foreground sm:inline-block [@media(max-height:500px)]:hidden">
-              Sovereigns <b className="text-foreground">{profile.sovereigns}</b>
+              Sovereigns <b className="text-foreground tabular-nums">
+                <CountUp value={profile.sovereigns} />
+              </b>
             </span>
             <span className="hud-panel hidden px-2.5 py-1.5 text-muted-foreground sm:inline-block [@media(max-height:500px)]:hidden">
-              Pesquisa <b className="text-foreground">{profile.research}</b>
+              Pesquisa <b className="text-foreground tabular-nums">
+                <CountUp value={profile.research} />
+              </b>
             </span>
             <button
               onClick={onOpenCollection}
@@ -822,7 +887,18 @@ function CampaignOverview({
         ) : (
           <div className="grid h-full min-h-0 gap-2 sm:gap-3 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
             <section className="hud-panel hud-corners animate-rise group relative flex min-h-0 flex-col overflow-hidden border-primary/50 p-3 sm:p-4 [@media(max-height:560px)]:p-2.5">
+              <Frame className="text-primary/50" />
+              <span
+                aria-hidden
+                className="animate-scanline pointer-events-none absolute inset-x-0 top-0 z-0 h-24 bg-[linear-gradient(180deg,transparent,oklch(0.82_0.14_82/0.07),transparent)]"
+              />
               <div className="pointer-events-none absolute -right-16 -top-16 h-48 w-48 rounded-full bg-primary/10 blur-3xl" />
+              <span
+                aria-hidden
+                className="pointer-events-none absolute right-2 top-8 select-none font-display text-[7rem] font-black leading-none text-primary/[0.07] sm:text-[9rem]"
+              >
+                {String(currentMeta.number).padStart(2, "0")}
+              </span>
 
               <div className="relative flex flex-wrap items-center justify-between gap-2">
                 <span className="flex items-center gap-2 font-mono text-[10px] uppercase tracking-[0.22em] text-primary">
@@ -837,7 +913,7 @@ function CampaignOverview({
               <p className="relative mt-1 font-mono text-[10px] uppercase tracking-[0.18em] text-muted-foreground [@media(max-height:500px)]:hidden">
                 {currentChapter.act} · Capítulo {currentMeta.number}
               </p>
-              <h2 className="relative mt-0.5 font-display text-3xl font-black uppercase leading-[0.9] sm:text-4xl lg:text-5xl [@media(max-height:560px)]:text-2xl">
+              <h2 className="text-brass-shine relative mt-0.5 font-display text-3xl font-black uppercase leading-[0.9] sm:text-4xl lg:text-5xl [@media(max-height:560px)]:text-2xl">
                 {currentChapter.title}
               </h2>
 
@@ -1186,7 +1262,7 @@ function CampaignOverview({
             </p>
             <button
               onClick={onLaunch}
-              className="group/cta flex w-full items-center justify-center gap-2 bg-primary px-6 py-2.5 font-mono text-[11px] font-bold uppercase tracking-[0.2em] text-primary-foreground shadow-brass transition hover:brightness-110 sm:w-auto [@media(max-height:560px)]:py-1.5"
+              className="btn-shine group/cta flex w-full items-center justify-center gap-2 bg-primary px-6 py-2.5 font-mono text-[11px] font-bold uppercase tracking-[0.2em] text-primary-foreground shadow-brass transition hover:brightness-110 sm:w-auto [@media(max-height:560px)]:py-1.5"
             >
               {decision && !chosen ? "Tomar a decisão" : "Iniciar operação"}
               <ChevronRight className="h-4 w-4 transition group-hover/cta:translate-x-0.5" />
@@ -1204,7 +1280,7 @@ function CampaignOverview({
 
 function OperationMap({ terrain, objective }: { terrain: string; objective: string }) {
   return (
-    <div className="relative hidden min-h-[150px] overflow-hidden border border-border/60 bg-[radial-gradient(ellipse_at_60%_40%,oklch(0.24_0.02_120/0.55),oklch(0.13_0.012_120/0.8))] [@media(max-height:560px)]:hidden md:block md:h-full">
+    <div className="relative block min-h-[150px] overflow-hidden border border-border/60 bg-[radial-gradient(ellipse_at_60%_40%,oklch(0.24_0.02_120/0.55),oklch(0.13_0.012_120/0.8))] [@media(max-height:560px)]:hidden md:h-full">
       <svg viewBox="0 0 400 180" className="absolute inset-0 h-full w-full" aria-hidden>
         <defs>
           <pattern id="op-grid" width="20" height="20" patternUnits="userSpaceOnUse">
@@ -1217,6 +1293,13 @@ function OperationMap({ terrain, objective }: { terrain: string; objective: stri
         </defs>
         <rect width="400" height="180" fill="url(#op-grid)" />
         <rect width="400" height="180" fill="url(#op-glow)" />
+        <g opacity="0.5">
+          <circle cx="358" cy="42" r="42" fill="none" stroke="var(--primary)" strokeOpacity="0.18" />
+          <circle cx="358" cy="42" r="26" fill="none" stroke="var(--primary)" strokeOpacity="0.14" />
+          <g className="animate-radar" style={{ transformOrigin: "358px 42px" }}>
+            <path d="M358 42 L358 4 A38 38 0 0 1 392 22 Z" fill="var(--primary)" fillOpacity="0.12" />
+          </g>
+        </g>
         <path
           d="M-10 142 Q70 120 120 132 T240 118 T410 100"
           fill="none"
@@ -1236,6 +1319,7 @@ function OperationMap({ terrain, objective }: { terrain: string; objective: stri
           strokeWidth="1.6"
           strokeDasharray="5 5"
           opacity="0.85"
+          className="animate-dash"
         />
         <rect
           x="28"
@@ -1388,7 +1472,7 @@ function CampaignBriefing({
       <CampaignBackdrop />
       <div className="relative z-10 h-full overflow-y-auto overflow-x-hidden">
         <div className="mx-auto flex min-h-full w-full max-w-7xl flex-col gap-4 px-4 pb-32 pt-4 sm:px-6 lg:gap-5 lg:px-8 lg:pb-28">
-          <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border/70 pb-3">
+          <header className="flex flex-nowrap items-center justify-between gap-3 border-b border-border/70 pb-3">
             <button
               onClick={onBack}
               className="group inline-flex items-center gap-2 font-mono text-[10px] uppercase tracking-[0.2em] text-muted-foreground transition hover:text-primary"
@@ -1398,7 +1482,7 @@ function CampaignBriefing({
             </button>
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1 font-mono text-[9px] uppercase tracking-[0.18em] text-muted-foreground">
               <span className="hidden sm:inline">{act}</span>
-              <span className="text-primary">Capítulo {number}</span>
+              <span className="text-primary max-sm:hidden">Capítulo {number}</span>
               <span
                 className={cn(
                   "flex items-center gap-1.5 border px-2 py-1",
@@ -1414,7 +1498,7 @@ function CampaignBriefing({
           </header>
 
           <div className="grid gap-4 lg:grid-cols-[minmax(0,1.35fr)_minmax(340px,0.65fr)] lg:items-start lg:gap-5">
-            <section className="relative order-1 overflow-hidden border border-[#1c1a14] bg-[#d8cfb8] text-[#1c1a14] shadow-[10px_10px_0_rgba(0,0,0,0.28)] lg:col-start-1 lg:row-start-1 lg:flex lg:flex-col lg:-rotate-[0.35deg]">
+            <section className="animate-page relative order-1 overflow-hidden border border-[#1c1a14] bg-[#d8cfb8] text-[#1c1a14] shadow-[10px_10px_0_rgba(0,0,0,0.28)] lg:col-start-1 lg:row-start-1 lg:flex lg:flex-col lg:-rotate-[0.35deg]">
               <div
                 aria-hidden
                 className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_20%_0%,rgba(255,255,255,0.5),transparent_55%)]"
@@ -1426,8 +1510,17 @@ function CampaignBriefing({
               <div className="absolute right-5 top-14 hidden rotate-[-7deg] border-4 border-double border-[#6b1f1f]/60 px-3 py-1 font-mono text-[10px] font-bold uppercase tracking-[0.3em] text-[#6b1f1f]/60 sm:block">
                 Confidencial
               </div>
+              <div
+                aria-hidden
+                className="pointer-events-none absolute bottom-6 right-6 hidden h-16 w-16 rotate-[-9deg] items-center justify-center rounded-full border-2 border-[#6b1f1f]/45 bg-[#6b1f1f]/10 text-center font-mono text-[7px] font-bold uppercase leading-tight tracking-[0.14em] text-[#6b1f1f]/60 sm:flex"
+              >
+                <span className="absolute inset-1 rounded-full border border-[#6b1f1f]/35" />
+                Arquivo
+                <br />
+                FEB
+              </div>
 
-              <div className="relative flex flex-1 flex-col p-5 sm:p-7 lg:p-8">
+              <div className="relative flex flex-1 flex-col p-4 sm:p-7 lg:p-8">
                 <div className="flex items-center justify-between gap-3 border-b border-[#1c1a14]/30 pb-2.5 font-mono text-[9px] uppercase tracking-[0.22em]">
                   <span>Ficha de operação</span>
                   <span>
@@ -1492,7 +1585,7 @@ function CampaignBriefing({
                   </div>
                 </div>
 
-                <div className="mt-auto pt-5">
+                <div className="mt-auto pt-5 [@media(max-height:960px)]:hidden">
                   <p className="font-mono text-[8px] uppercase tracking-[0.22em] text-[#6b1f1f]">
                     Como funciona
                   </p>
@@ -1633,7 +1726,7 @@ function CampaignBriefing({
                 </p>
               </div>
 
-              <div className="border-b border-border/70 p-4">
+              <div className="border-b border-border/70 p-4 [@media(max-height:960px)]:hidden">
                 <div className="flex items-center justify-between gap-2">
                   <p className="label-mono text-[9px]">Sequência de lançamento</p>
                   <span className="font-mono text-[9px] uppercase tracking-wider text-muted-foreground">
@@ -1859,7 +1952,7 @@ function CampaignBriefing({
               className={cn(
                 "inline-flex items-center gap-2 px-5 py-3 font-mono text-xs uppercase tracking-[0.2em] transition sm:px-6",
                 full
-                  ? "bg-primary text-primary-foreground shadow-brass hover:brightness-110"
+                  ? "btn-shine bg-primary text-primary-foreground shadow-brass hover:brightness-110"
                   : "cursor-not-allowed border border-border text-muted-foreground",
               )}
             >

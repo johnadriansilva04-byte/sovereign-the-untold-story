@@ -20,18 +20,14 @@ function battle(missionId: string) {
 }
 
 describe("chanceler: presença e controle em tempo real", () => {
-  it("nasce em campo conforme o MODO da operação (um único chanceler por batalha)", () => {
-    // m-cidadeviva: modo "defender" — o NOSSO chanceler está em campo; o adversário não.
-    const def = battle("m-cidadeviva");
-    expect(def.blue.units.filter((u) => u.hero && u.alive).length).toBe(1);
-    expect(def.red.units.filter((u) => u.hero && u.alive).length).toBe(0);
-    expect(def.config.chancellorMode).toBe("defender");
-
-    // m-trolls: modo "capturar" — o chanceler ADVERSÁRIO está em campo; o nosso não.
-    const cap = battle("m-trolls");
-    expect(cap.red.units.filter((u) => u.hero && u.alive).length).toBe(1);
-    expect(cap.blue.units.filter((u) => u.hero && u.alive).length).toBe(0);
-    expect(cap.config.chancellorMode).toBe("capturar");
+  it("os DOIS lados nascem com chanceler em qualquer modo de operação", () => {
+    for (const id of ["m-cidadeviva", "m-trolls"]) {
+      const st = battle(id);
+      expect(st.blue.units.filter((u) => u.hero && u.alive).length).toBe(1);
+      expect(st.red.units.filter((u) => u.hero && u.alive).length).toBe(1);
+    }
+    expect(battle("m-cidadeviva").config.chancellorMode).toBe("defender");
+    expect(battle("m-trolls").config.chancellorMode).toBe("capturar");
   });
 
   it("move para a direita com driveX=1 e para de mover ao zerar", () => {

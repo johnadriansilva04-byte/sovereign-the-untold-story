@@ -193,19 +193,32 @@ function stepAi(
   const doctrine = state.config.enemyDoctrine
     ? ENEMY_DOCTRINES.find((d) => d.id === state.config.enemyDoctrine)
     : null;
+  const noSov = state.config.troopRules ?? false;
   const planWeights =
     doctrine && side === "red" ? { ...mem.weights, ...doctrine.weights } : mem.weights;
   const plan = planTurn(state, side, planWeights);
   // ECONOMIA DE GUERRA: engenheiros ociosos assumem canteiro (produção) ou ponte.
   // Roda mesmo quando não há carta pronta — a fábrica não depende do baralho.
   aiEconomyTick(state, side, mem);
+
+  // ABERTURA: o adversário não corre para a sua base no primeiro minuto. Ele
+  // consolida o próprio bloco, produz e só então passa à ofensiva. Isso dá ao
+  // jogador tempo de construir a primeira fábrica e ler o mapa.
+  const opening = state.config.aiOpeningSeconds ?? 0;
+  if (opening > 0 && state.t < opening) {
+    issueOrder(state, side, "defender", undefined, undefined, { preserveGoals: true });
+    moveChancellor(state, side, mem);
+    aiChancellorAbilities(state, side, mem);
+    defendBaseTick(state, side, mem);
+    return;
+  }
   if (plan.deploys.length === 0) return;
 
   let spent = 0;
   for (const d of plan.deploys) {
     const card = cardById(d.cardId);
     const cost = effectiveCost(card, cfg.doctrine);
-    if (cfg.command - cost < 0) break;
+    if (!noSov && cfg.command - cost < 0) break;
     const order: {
       x: number;
       y: number;
@@ -310,7 +323,9 @@ function defendBaseTick(state: BattleState, side: Side, mem: AiMemory): void {
         !u.prisonCar &&
         !u.captive &&
         !u.captureDetach &&
-        !u.bridgeSiteId,
+        !u.bridgeSiteId &&
+        !u.prodTerritoryId &&
+        !u.prodCardId,
     )
     .sort((a, b) => dist(a.x, a.y, base.x, base.y) - dist(b.x, b.y, base.x, base.y))
     .slice(0, 6);
@@ -381,7 +396,15 @@ function recalibrateIntent(state: BattleState, side: Side, mem: AiMemory): void 
   mem.lastRecalAt = state.t;
 
   const allies = cfg.units
-    .filter((u) => u.alive && !u.hero && !u.escortId && !u.bridgeSiteId)
+    .filter(
+      (u) =>
+        u.alive &&
+        !u.hero &&
+        !u.escortId &&
+        !u.bridgeSiteId &&
+        !u.prodTerritoryId &&
+        !u.prodCardId,
+    )
     .sort(
       (a, b) =>
         dist(a.x, a.y, strat.point.x, strat.point.y) - dist(b.x, b.y, strat.point.x, strat.point.y),
@@ -473,8 +496,16 @@ function aiEconomyTick(state: BattleState, side: Side, mem: AiMemory): void {
       }
     }
     if (owned.length === 0) continue;
+    // CANTEIRO RECUADO: a fábrica fica perto da base principal, não na frente de
+    // combate. Produzir no território mais próximo da linha jogava o engenheiro no
+    // meio do fogo, onde ele era empurrado e morria sem terminar a fila.
+    const home = state.structures.find(
+      (s) => s.alive && s.side === side && s.kind === "base-principal",
+    );
     const territory = [...owned].sort(
-      (a, b) => dist(u.x, u.y, a.x, a.y) - dist(u.x, u.y, b.x, b.y),
+      (a, b) =>
+        (home ? dist(home.x, home.y, a.x, a.y) : dist(u.x, u.y, a.x, a.y)) -
+        (home ? dist(home.x, home.y, b.x, b.y) : dist(u.x, u.y, b.x, b.y)),
     )[0]!;
     const queue = aiProductionQueue(u, cfg.doctrine);
     if (queue.length === 0) continue;
@@ -687,29 +718,35 @@ function sideState(state: BattleState, side: Side) {
 
 function planTurn(state: BattleState, side: Side, weights: AiWeights): AiPlan {
   const cfg = sideState(state, side);
+  const noSov = state.config.troopRules ?? false;
   const hand = cfg.deck.hand.filter((h) => h.ready).map((h) => h.cardId);
   const read = readBattle(state, side);
   const personality = cfg.commander.personality;
 
-  const reserve =
-    Math.max(
-      0,
-      reserveFor(personality, cfg.commandMax) + (state.config.aiDifficulty?.reserveBonus ?? 0),
-    ) *
-    (0.6 + 0.4 * weights.economy);
+  const reserve = noSov
+    ? 0
+    : Math.max(
+        0,
+        reserveFor(personality, cfg.commandMax) + (state.config.aiDifficulty?.reserveBonus ?? 0),
+      ) *
+      (0.6 + 0.4 * weights.economy);
 
   const target = chooseTarget(state, side, read, personality, weights);
   const defensive = isDefensive(state, side, read, target);
   // O "cérebro" do turno define a intenção; o alvo militar real passa a ser o ponto dela.
   const strategy = aiStrategy(state, side, read, defensive, weights);
 
-  const affordable = hand.filter((id) => {
-    const cost = effectiveCost(cardById(id), cfg.doctrine);
-    return cfg.command - cost >= reserve;
-  });
+  const affordable = noSov
+    ? hand
+    : hand.filter((id) => {
+        const cost = effectiveCost(cardById(id), cfg.doctrine);
+        return cfg.command - cost >= reserve;
+      });
   const pool = affordable.length
     ? affordable
-    : hand.filter((id) => cfg.command >= effectiveCost(cardById(id), cfg.doctrine));
+    : noSov
+      ? hand
+      : hand.filter((id) => cfg.command >= effectiveCost(cardById(id), cfg.doctrine));
   if (pool.length === 0)
     return { deploys: [], order: defensive ? "defender" : "avancar", intent: strategy.intent };
 
@@ -735,7 +772,7 @@ function planTurn(state: BattleState, side: Side, weights: AiWeights): AiPlan {
   // no teto de exército e no caixa. Sem veto de score (com Sov sobrando, lançar a próxima
   // da fila é melhor que entesourar) e SEM paridade com o inimigo — a IA joga com tudo.
   const slots = MAX_UNITS_PER_SIDE - aliveUnits(state, side);
-  const overflow = cfg.command > reserve * reinforceTuning.overflowFactor;
+  const overflow = noSov || cfg.command > reserve * reinforceTuning.overflowFactor;
   const waveLimit = Math.max(0, slots);
   const reinforce =
     reinforceTuning.enabled &&
@@ -750,7 +787,7 @@ function planTurn(state: BattleState, side: Side, weights: AiWeights): AiPlan {
       const force = unitsPerDeploy(cfg.cardLevels?.[s.id] ?? 1);
       if (force > slots - deployList.length) continue;
       const cost = effectiveCost(s.card, cfg.doctrine);
-      if (cfg.command - spent - cost < reserve) break;
+      if (!noSov && cfg.command - spent - cost < reserve) break;
       deployList.push(makeDecision(state, side, s.card, target, read, defensive, strategy));
       used.add(s.id);
       spent += cost;
@@ -768,7 +805,7 @@ function planTurn(state: BattleState, side: Side, weights: AiWeights): AiPlan {
     if (second) {
       const cost1 = effectiveCost(best.card, cfg.doctrine);
       const cost2 = effectiveCost(second.card, cfg.doctrine);
-      if (cfg.command - cost1 - cost2 >= reserve * 0.4) {
+      if (noSov || cfg.command - cost1 - cost2 >= reserve * 0.4) {
         deployList.push(makeDecision(state, side, second.card, target, read, defensive, strategy));
       }
     }
@@ -923,8 +960,9 @@ export function aiStrategy(
   // territórios e caixa baixa), EXPANDIR passa à frente da caça/guarda. É o "vou pegar
   // esses territórios pra garantir Sov" — a expansão financia o resto da partida. Mas
   // NUNCA sobrepõe a defesa: sob pressão imediata, segurar a posição vem primeiro.
+  const noSov = state.config.troopRules ?? false;
   const freeTerr = read.freeTerritories;
-  const poor = cfg.command < cfg.commandMax * 0.2;
+  const poor = !noSov && cfg.command < cfg.commandMax * 0.2;
   if (!defensive && !read.behind && freeTerr > 0 && read.myTerritories === 0 && poor) {
     const terr = buildTerritory(state, side);
     if (terr)
@@ -992,7 +1030,9 @@ export function aiStrategy(
   }
 
   // 5. EXPANDIR — Sov é FINITO e só volta de território: garantir a renda primeiro.
-  const needsIncome = cfg.command < cfg.commandMax * 0.5 || read.freeTerritories > 0;
+  const needsIncome = noSov
+    ? read.freeTerritories > 0
+    : cfg.command < cfg.commandMax * 0.5 || read.freeTerritories > 0;
   if (needsIncome && read.freeTerritories > 0 && read.myTerritories < 5) {
     const terr = buildTerritory(state, side);
     if (terr)
@@ -1170,7 +1210,7 @@ function scoreCard(
     )
       score += 1.3;
     score -= (cost / 10) * 0.4 * weights.economy;
-    if (cfg.command - cost < cost) score -= 0.3;
+    if (!(state.config.troopRules ?? false) && cfg.command - cost < cost) score -= 0.3;
   } else {
     score = scoreSupport(state, side, card as SupportCard, read, weights, defensive);
   }

@@ -27,7 +27,8 @@ import { createProfile } from "@/game/progress/profile";
 // para o teste ser determinístico e não depender do relógio real.
 describe("interface da batalha", () => {
   const openDeck = () => fireEvent.click(screen.getByRole("button", { name: /^Baralho/ }));
-  const openCommands = () => fireEvent.click(screen.getByRole("button", { name: /^Comandos/ }));
+  const openCommands = () =>
+    fireEvent.click(screen.getByRole("button", { name: /^Comando Global/ }));
   const openHud = () => fireEvent.click(screen.getByRole("button", { name: /^HUD$/ }));
 
   it("renderiza a preparação com missões, cartas, comandantes e doutrinas", () => {
@@ -76,7 +77,7 @@ describe("interface da batalha", () => {
     fireEvent.click(screen.getByRole("button", { name: /Iniciar operação/ }));
 
     expect(screen.getByRole("button", { name: /^Baralho/ })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /^Comandos/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Comando Global/ })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Fuzileiros/ })).not.toBeInTheDocument();
     expect(screen.queryByText(/Toque no mapa para enviar/)).not.toBeInTheDocument();
 
@@ -97,7 +98,7 @@ describe("interface da batalha", () => {
     fireEvent.click(screen.getByRole("button", { name: /Iniciar operação/ }));
     openHud();
 
-    expect(screen.getByText("Sov")).toBeInTheDocument();
+    expect(screen.getByText("Efetivo")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Pausar" })).toBeInTheDocument();
 
     // as leituras táticas ficam no relatório, aberto sob demanda (sem rolagem na tela principal)
@@ -179,7 +180,12 @@ describe("interface da batalha", () => {
   // do MUNDO nos testes, projetamos esse ponto no pixel de tela correspondente
   // usando a mesma matemática do componente (palco stub 1000×460).
   const worldToClient = (wx: number, wy: number) => {
-    const s = worldToScreen(wx, wy, 960, 540, "aerial");
+    const stage = document.querySelector('[data-testid="battle-stage"]');
+    const fx = Number(stage?.getAttribute("data-camera-x") ?? WORLD_W / 2);
+    const fy = Number(stage?.getAttribute("data-camera-y") ?? WORLD_H / 2);
+    const zoom = Number(stage?.getAttribute("data-camera-zoom") ?? 1);
+    const cam = cameraFor(960, 540, "aerial", { x: fx, y: fy, zoom }, true);
+    const s = projectPoint(cam, wx, wy);
     return { clientX: s.x, clientY: s.y };
   };
 
@@ -293,7 +299,6 @@ describe("interface da batalha", () => {
 
     // A tropa é identificada pelo nome do pelotão (não só pela unidade avulsa): o jogador
     // vê que a ordem vale para o esquadrão inteiro.
-    openCommands();
     expect(screen.getAllByText(/Tropa A/).length).toBeGreaterThan(0);
   });
 

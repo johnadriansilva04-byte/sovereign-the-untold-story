@@ -44,7 +44,7 @@ function place(state: BattleState, side: Side, cardId: string, x: number, y: num
 describe("travessia por ponte construída", () => {
   it("atravessa o rio alinhada ao tabuleiro e sem pisar na água", () => {
     const state = createBattle(testConfig());
-    const band = state.config.arena.water!.find((w) => w.id === "rio-parana")!;
+    const band = state.config.arena.water!.find((w) => w.id === "rio-parana-norte")!;
     const centerX = (band.from[0] + band.to[0]) / 2;
     // A arena é escalada por buildBattleConfig; o tabuleiro acompanha a largura do rio.
     band.bridges.push({

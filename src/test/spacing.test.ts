@@ -96,7 +96,7 @@ describe("motor de batalha — espaçamento e distância de engajamento", () => 
 
   it("tropa terrestre só atravessa o rio pela ponte (não corta a água)", () => {
     const state = createBattle(testConfig({ duration: 300, arena: arenaById("arena-rio") }));
-    addBridge(state, "rio-parana", 68.5);
+    addBridge(state, "rio-parana-norte", 68.5);
     const unit = place(state, "blue", "inf-fuzileiros", 60, 70);
     unit.hp = 1e9;
     unit.maxHp = 1e9;
@@ -137,9 +137,11 @@ describe("motor de batalha — espaçamento e distância de engajamento", () => 
     const arena = arenaById("arena-rio");
     const bridges = (arena.water ?? []).flatMap((w) => w.bridges);
     expect(bridges).toHaveLength(4);
-    // Duas no rio central, uma na saída da ilha azul e uma na entrada da ilha vermelha.
-    const central = arena.water!.find((w) => w.id === "rio-parana")!;
-    expect(central.bridges).toHaveLength(2);
+    // Duas no rio central (uma em cada braço da ilha), uma na saída da ilha azul e
+    // uma na entrada da ilha vermelha.
+    const central = arena.water!.filter((w) => w.id.startsWith("rio-parana"));
+    expect(central).toHaveLength(2);
+    expect(central.every((w) => w.bridges.length === 1)).toBe(true);
   });
 
   it("só entra na ilha da base principal pela ponte da ilha", () => {

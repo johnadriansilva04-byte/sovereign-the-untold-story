@@ -975,6 +975,7 @@ describe("motor de batalha — chanceler, prisão e escolta", () => {
     base.heroSetup = [{ side: "red", status: "livre", x: 150, y: 46 }];
     base.chancellorMode = "capturar";
     base.heroDecisive = true;
+    base.heroGraceSeconds = 0;
     const state = createBattle(base);
     const redHero = state.red.units.find((u) => u.hero)!;
     expect(redHero).toBeTruthy();
@@ -1220,5 +1221,22 @@ describe("motor de batalha — rota de fuga segura do chanceler", () => {
     // O destino NÃO é uma reta direta ao oeste: a rota contorna o bloqueio (desvio em Y).
     const dy = Math.abs((hero.goalY ?? 46) - hero.y);
     expect(dy).toBeGreaterThan(3);
+  });
+
+  it("IA parte do bloco 5 e marcha para o encontro no centro", () => {
+    const state = createBattle(testConfig());
+    const redBase = state.structures.find(
+      (s) => s.side === "red" && s.kind === "base-principal",
+    )!;
+    const startX = redBase.x;
+    const dt = 0.2;
+    for (let i = 0; i < 140 / dt; i++) {
+      aiTick(state, dt);
+      stepBattle(state, dt);
+    }
+    const advanced = state.red.units.filter(
+      (u) => u.alive && !u.hero && u.x < startX - 12,
+    );
+    expect(advanced.length).toBeGreaterThan(0);
   });
 });

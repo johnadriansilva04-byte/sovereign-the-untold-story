@@ -188,6 +188,7 @@ export const unlockTiers: UnlockTier[] = [
     cards: [
       "inf-fuzileiros",
       "inf-engenheiro",
+      "inf-eng-aereo",
       "bld-vbld",
       "rec-drone",
       "art-morteiro",
@@ -524,7 +525,7 @@ export const difficulties: DifficultyDef[] = [
     // azul dominar (~0.9). 0.6/1.30 devolve a competitividade (~0.65-0.70), com o
     // adversário decidindo rápido E convertendo economia.
     aiIntervalMult: 0.6,
-    aiCommandMult: 1.3,
+    aiCommandMult: 1.4,
     aiReserveBonus: -2,
     rewardMult: 1.7,
   },

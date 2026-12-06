@@ -244,12 +244,15 @@ export function defaultIdentity(): ChancellorIdentity {
 }
 
 /**
- * Lado cujo chanceler a batalha acompanha. O cenário (`heroSetup`) manda: no PvP o
- * chanceler é de UM dos lados, e cada cliente vê o mesmo personagem — só muda se ele é
- * "seu" ou "inimigo". Sem cenário, o modo decide (defender = o nosso, capturar = o outro).
+ * Lado cujo chanceler o HUD local acompanha. Com os DOIS chanceleres em campo, cada
+ * cliente acompanha o SEU (azul no host, vermelho no convidado). Cenários antigos com
+ * um único herói continuam funcionando: se o lado local não tem chanceler, o HUD mostra
+ * o único que existe. Sem cenário, o modo decide.
  */
 export function trackedChancellorSide(state: BattleState, localSide: Side): Side {
-  const setup = state.config.heroSetup?.[0]?.side;
+  const setups = state.config.heroSetup ?? [];
+  if (setups.some((s) => s.side === localSide)) return localSide;
+  const setup = setups[0]?.side;
   if (setup) return setup;
   const mode = state.config.chancellorMode ?? "defender";
   if (mode === "defender") return localSide;

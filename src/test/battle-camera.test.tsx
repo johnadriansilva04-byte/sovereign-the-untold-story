@@ -6,7 +6,7 @@ import { BattleScreen } from "@/components/battle/BattleScreen";
 import { commanders, startingDeck } from "@/game/battle/catalog";
 import { createBattle } from "@/game/battle/engine";
 import { buildBattleConfig, defaultNation, missionById } from "@/game/battle/missions";
-import { WORLD_W } from "@/game/battle/world";
+
 import { ProfileProvider } from "@/game/progress/store";
 
 describe("câmera de comando", () => {
@@ -109,15 +109,51 @@ describe("câmera de comando", () => {
         onPickDestination={vi.fn()}
       />
     );
-    const { rerender } = render(arena());
+    render(arena());
     expect(screen.getByTestId("sector-zones")).toBeInTheDocument();
-    expect(screen.getByTestId("enemy-fog")).toBeInTheDocument();
-    expect(screen.getByTestId("battle-stage").querySelector('[data-side="red"]')).toBeNull();
-
-    const scout = state.blue.units.find((u) => !u.hero)!;
-    scout.x = (WORLD_W * 2) / 3 + 2;
-    rerender(arena());
+    // MAPA ABERTO: sem névoa, o teatro inteiro (inclusive o lado vermelho) é visível.
     expect(screen.queryByTestId("enemy-fog")).toBeNull();
+    expect(
+      screen
+        .getByTestId("battle-stage")
+        .querySelector('[data-structure][data-structure-side="red"]'),
+    ).not.toBeNull();
+  });
+
+  it("módulos mostram controle e anunciam a entrada", () => {
+    const config = buildBattleConfig({
+      nation: defaultNation,
+      mission: missionById("m-apagao"),
+      deck: startingDeck,
+      commander: commanders[0]!,
+      doctrine: commanders[0]!.doctrine,
+      seed: 53,
+    });
+    const state = createBattle(config);
+
+    render(
+      <BattleArena
+        state={state}
+        selectedUnitId={null}
+        onSelectUnit={vi.fn()}
+        onMoveSelected={vi.fn()}
+        onMoveGroup={vi.fn()}
+        operationActive={false}
+        baseLabels={{}}
+        originId={null}
+        destination={null}
+        onPickOrigin={vi.fn()}
+        onPickDestination={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByTestId("module-m1").dataset["status"]).toBe("aliado");
+    expect(screen.getByTestId("module-m2").dataset["status"]).toBe("contestado");
+    expect(screen.getByTestId("module-m5").dataset["status"]).toBe("inimigo");
+
+    fireEvent.click(screen.getByTestId("module-m3"));
+    expect(screen.getByTestId("module-intro")).toBeInTheDocument();
+    expect(Number(screen.getByTestId("battle-stage").dataset["cameraZoom"])).toBeGreaterThan(2);
   });
 
   it("MACRO mostra força e composição do setor; MICRO esconde os rótulos", () => {

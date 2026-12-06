@@ -21,7 +21,8 @@ import type {
   Side,
   TerrainKind,
 } from "@/game/battle/types";
-import { cardById } from "@/game/battle/catalog";
+import { cardById, unitsPerDeploy } from "@/game/battle/catalog";
+import { MEN_PER_UNIT } from "@/game/battle/troops";
 import { applyAction, effectiveCost } from "@/game/battle/engine";
 import type { ActionResult, DeployBatchResult, DeployRequest } from "@/game/battle/engine";
 import type { UseBattle } from "@/game/battle/useBattle";
@@ -354,6 +355,17 @@ export function useLivePvp(opts: UseLivePvpOptions): UseLivePvp {
     [config, localSide],
   );
 
+  const menOf = useCallback(
+    (cardId: string) => {
+      const card = cardById(cardId);
+      if (card.kind !== "militar") return 0;
+      const st = matchRef.current?.sim.state[localSide];
+      const force = Math.max(1, unitsPerDeploy(st?.cardLevels?.[cardId] ?? 1));
+      return (MEN_PER_UNIT[card.category] ?? 10) * Math.max(1, card.squad?.base ?? 1) * force;
+    },
+    [localSide],
+  );
+
   const state = matchRef.current?.sim.state ?? null;
 
   // Adaptador para a interface compartilhada `BattleView`: apresenta a MESMA API da
@@ -384,6 +396,7 @@ export function useLivePvp(opts: UseLivePvpOptions): UseLivePvp {
     restart: () => {},
     cardMeta: (cardId: string): Card => cardById(cardId),
     costOf,
+    menOf,
   });
 
   return {

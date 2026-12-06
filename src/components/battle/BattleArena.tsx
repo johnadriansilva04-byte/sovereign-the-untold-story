@@ -5,19 +5,23 @@ import {
   useState,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
+  type WheelEvent as ReactWheelEvent,
 } from "react";
 
 import { cn } from "@/lib/utils";
 import { militaryById } from "@/game/battle/catalog";
 import {
+  addProduction,
   assignEscort,
+  factoryLabel,
+  factoryTypeForCard,
   issueOrder,
   originFor,
   setBridgeMission,
   setProduction,
+  setProductionRepeat,
 } from "@/game/battle/engine";
 import { formatForce, territoryForce, unitForce } from "@/game/battle/force";
-import { City3DView } from "./City3DView";
 import { polygonPath, voronoiRegions, type Polygon } from "@/game/battle/regions";
 
 import {
@@ -58,8 +62,28 @@ import type {
 } from "@/game/battle/types";
 
 type CameraMode = "macro" | "micro";
+const MACRO_ZOOM = 1;
 const MICRO_ZOOM = 2.4;
 const MICRO_RADIUS = 54;
+const MIN_ZOOM = 1.2;
+const MAX_ZOOM = 3.4;
+
+/** Cinco módulos do teatro, distribuídos em colunas. O rótulo fica no topo do mapa;
+ *  ao tocar, a câmera desce para o centro daquele bloco. */
+const MODULE_GROUPS: {
+  label: string;
+  name: string;
+  x: number;
+  y: number;
+  focusX: number;
+  focusY: number;
+}[] = [
+  { label: "M1", name: "Oeste", x: 21, y: 12, focusX: 31, focusY: 60 },
+  { label: "M2", name: "Noroeste", x: 63, y: 12, focusX: 73, focusY: 95 },
+  { label: "M3", name: "Centro", x: 105, y: 12, focusX: 105, focusY: 95 },
+  { label: "M4", name: "Leste", x: 147, y: 12, focusX: 147, focusY: 95 },
+  { label: "M5", name: "Sudeste", x: 189, y: 12, focusX: 179, focusY: 150 },
+];
 /** Terço inimigo do teatro: no início ele é névoa de guerra. Só é revelado quando
  *  uma força aliada cruza a linha ou toma um território do outro lado. */
 const ENEMY_ZONE_X = (WORLD_W * 2) / 3;
@@ -85,8 +109,6 @@ interface Props {
   destination: { x: number; y: number } | null;
   onPickOrigin: (structureId: string) => void;
   onPickDestination: (x: number, y: number, target?: DeployTarget) => void;
-  /** Câmera: mesa inclinada (padrão) ou vista aérea, sem achatamento do mapa. */
-  view?: CameraView;
   /** Cancela a operação de cartas quando o jogador clica numa unidade aliada. */
   onCancelOperation?: () => void;
   /** Arrastar uma carta do dock e soltar no mapa envia uma unidade para o ponto. */
@@ -96,8 +118,10 @@ interface Props {
   /** Alcance da granada, em unidades de mundo (desenha o anel de mira). */
   grenadeRange?: number;
   onGrenadeTarget?: (x: number, y: number) => void;
-  /** Vetor de controle direto do chanceler no modo 3D (joystick/teclado). */
+  /** Vetor de controle direto do chanceler (joystick/teclado). */
   onDriveHero?: (dx: number, dy: number) => void;
+  /** Avisa a tela quando a câmera entra/sai do micro (mesmo mapa 2D, mais próximo). */
+  onCameraModeChange?: (mode: "macro" | "micro") => void;
 }
 
 // Cores de EQUIPE na cor CHEIA: usadas nas zonas do terreno, no anel de seleção e na
@@ -130,40 +154,40 @@ const GROUND_ART: Record<string, GroundArt> = {
   Cidade: {
     src: "/arenas/proving-grounds.webp?v=2",
     tint: "oklch(0.5 0.01 250)",
-    tintOpacity: 0.18,
-    veil: 0.07,
-    filter: "saturate(0.8)",
+    tintOpacity: 0.08,
+    veil: 0,
+    filter: "saturate(1.05) brightness(1.22)",
   },
   Floresta: {
     src: "/arenas/riverlands.webp?v=2",
     tint: "oklch(0.38 0.06 145)",
     tintOpacity: 0.1,
-    veil: 0.1,
+    veil: 0,
   },
   "Campo aberto": {
     src: "/arenas/proving-grounds.webp?v=2",
     tint: "oklch(0.5 0.04 95)",
     tintOpacity: 0.05,
-    veil: 0.06,
+    veil: 0,
   },
   Montanha: {
     src: "/arenas/frostbite.webp?v=2",
     tint: "oklch(0.6 0.02 240)",
     tintOpacity: 0.06,
-    veil: 0.12,
+    veil: 0,
   },
   "Travessia de rio": {
     src: "/arenas/riverlands.webp?v=2",
     tint: "oklch(0.4 0.05 220)",
     tintOpacity: 0.1,
-    veil: 0.1,
+    veil: 0,
   },
   "Região fortificada": {
     src: "/arenas/ashlands.webp?v=2",
     tint: "oklch(0.36 0.02 70)",
-    tintOpacity: 0.3,
-    veil: 0.16,
-    filter: "saturate(0.45) brightness(0.9)",
+    tintOpacity: 0.12,
+    veil: 0,
+    filter: "saturate(0.9) brightness(1.18)",
   },
 };
 
@@ -861,13 +885,13 @@ export function BattleArena({
   destination,
   onPickOrigin,
   onPickDestination,
-  view = "table",
   onCancelOperation,
   onDropCard,
   grenadeMode = false,
   grenadeRange = 18,
   onGrenadeTarget,
   onDriveHero,
+  onCameraModeChange,
 }: Props) {
   const svgRef = useRef<SVGSVGElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
@@ -877,14 +901,40 @@ export function BattleArena({
   const foe: Side = localSide === "blue" ? "red" : "blue";
   const allyUnits = state[ally].units;
   const foeUnits = state[foe].units;
-  // CÂMERA DE COMANDO: MACRO abre o mapa inteiro (a leitura estratégica); MICRO
-  // desce na cidade/região onde o chanceler está, sem lente de retrato. O minimapa
-  // continua como atalho de navegação dentro do MACRO.
+  // CÂMERA DE COMANDO: uma linguagem só, 2D. MACRO já abre aproximado no setor do
+  // chanceler (o mapa inteiro não cabe nem ajuda a comandar); MICRO desce mais no
+  // mesmo mapa. O jogador arrasta para os lados e usa a roda/pinça para aproximar.
   const [cameraMode, setCameraMode] = useState<CameraMode>("macro");
-  const [cameraFocus, setCameraFocus] = useState<CameraFocus | null>(null);
+  // Quando o jogador entra num módulo ou arrasta/pinça, a câmera para de seguir o
+  // chanceler automaticamente — ele está explorando outro bloco.
+  const [freeLook, setFreeLook] = useState(false);
+  const [moduleIntro, setModuleIntro] = useState<{ label: string; name: string } | null>(null);
   const heroUnit = allyUnits.find((u) => u.alive && u.hero);
+  const [cameraFocus, setCameraFocus] = useState<CameraFocus | null>(() => {
+    const h = state[ally].units.find((u) => u.alive && u.hero);
+    return h ? { x: h.x, y: h.y, zoom: MACRO_ZOOM } : null;
+  });
+  // ARRASTAR O MAPA: um toque sem deslocamento continua sendo ordem/seleção; a partir
+  // de alguns pixels o gesto vira PAN da câmera. É o que permite explorar o teatro
+  // aproximado sem voltar ao mapa inteiro.
+  const panRef = useRef<{
+    id: number;
+    x: number;
+    y: number;
+    fx: number;
+    fy: number;
+    zoom: number;
+    scale: number;
+    moved: boolean;
+  } | null>(null);
+  const [panning, setPanning] = useState(false);
+  // PINÇA (dois dedos): a distância entre os toques vira zoom; o centro do gesto
+  // permanece no mesmo ponto do mapa. Um dedo continua sendo pan.
+  const pointersRef = useRef(new Map<number, { x: number; y: number }>());
+  const pinchRef = useRef<{ dist: number; zoom: number; fx: number; fy: number } | null>(null);
+  const pinchedRef = useRef(false);
   useEffect(() => {
-    if (cameraMode !== "micro") return;
+    if (cameraMode !== "micro" || freeLook) return;
     let raf = 0;
     let last = 0;
     const tick = (now: number) => {
@@ -895,33 +945,75 @@ export function BattleArena({
         else {
           setCameraFocus(null);
           setCameraMode("macro");
+          onCameraModeChange?.("macro");
         }
       }
       raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [cameraMode, state, ally]);
+  }, [cameraMode, freeLook, state, ally, onCameraModeChange]);
+  // CONTROLE DOS MÓDULOS: cada coluna pertence a quem tiver mais territórios nela.
+  // O próximo módulo só abre quando o anterior está inteiramente aliado.
+  const moduleControl = (index: number): "aliado" | "inimigo" | "contestado" => {
+    const width = WORLD_W / MODULE_GROUPS.length;
+    const x0 = index * width;
+    const x1 = x0 + width;
+    const ts = state.territories.filter((t) => t.x >= x0 && t.x < x1);
+    const blue = ts.filter((t) => t.owner === "blue").length;
+    const red = ts.filter((t) => t.owner === "red").length;
+    const structures = state.structures.filter(
+      (s) => s.alive && s.x >= x0 && s.x < x1 && s.kind === "base-principal",
+    );
+    if (structures.some((s) => s.side === "blue")) return "aliado";
+    if (structures.some((s) => s.side === "red")) return "inimigo";
+    return blue > red ? "aliado" : red > blue ? "inimigo" : "contestado";
+  };
+  const focusModule = (index: number) => {
+    const g = MODULE_GROUPS[index]!;
+    onCancelOperation?.();
+    onSelectUnit(null);
+    setFreeLook(true);
+    setCameraMode("micro");
+    setCameraFocus({ x: g.focusX, y: g.focusY, zoom: MICRO_ZOOM });
+    onCameraModeChange?.("micro");
+    setModuleIntro({ label: g.label, name: g.name });
+  };
+  useEffect(() => {
+    if (!moduleIntro) return;
+    const timer = window.setTimeout(() => setModuleIntro(null), 2600);
+    return () => window.clearTimeout(timer);
+  }, [moduleIntro]);
+
   const chooseCameraMode = (mode: CameraMode) => {
     if (mode === "micro") {
       const hero = state[ally].units.find((u) => u.alive && u.hero);
       if (!hero) return;
       onCancelOperation?.();
       onSelectUnit(null);
+      setFreeLook(false);
       setCameraFocus({ x: hero.x, y: hero.y, zoom: MICRO_ZOOM });
     } else {
-      setCameraFocus(null);
+      // Macro não volta ao mapa inteiro: recentra no chanceler, já aproximado.
+      const hero = state[ally].units.find((u) => u.alive && u.hero);
+      setCameraFocus((f) => ({
+        x: hero?.x ?? f?.x ?? WORLD_W / 2,
+        y: hero?.y ?? f?.y ?? WORLD_H / 2,
+        zoom: MACRO_ZOOM,
+      }));
     }
     setCameraMode(mode);
+    onCameraModeChange?.(mode);
   };
   useEffect(() => {
     if (!grenadeMode) return;
     // Mirar granada no micro é atirar no escuro: armar abre o MACRO na hora.
     if (cameraMode === "micro") {
       setCameraMode("macro");
-      setCameraFocus(null);
+      setCameraFocus((f) => ({ ...(f ?? { x: WORLD_W / 2, y: WORLD_H / 2 }), zoom: MACRO_ZOOM }));
+      onCameraModeChange?.("macro");
     }
-  }, [grenadeMode, cameraMode]);
+  }, [grenadeMode, cameraMode, onCameraModeChange]);
 
   // Tamanho de layout do palco: alimenta a câmera (encaixe uniforme + giro em retrato).
   const [stageSize, setStageSize] = useState<{ w: number; h: number } | null>(null);
@@ -954,9 +1046,8 @@ export function BattleArena({
   // Sem medida (SSR/jsdom) cai num palco padrão 16:9 — o mesmo encaixe do navegador.
   const stageW = stageSize?.w ?? 960;
   const stageH = stageSize?.h ?? 540;
-  // MICRO é a visão do chanceler: câmera inclinada (mesa 3D) presa ao herói. MACRO é o
-  // mapa inteiro de cima, sem achatamento, para ler o teatro completo.
-  const arenaView: CameraView = cameraMode === "micro" ? "table" : view;
+  // MICRO e MACRO são o MESMO mapa 2D, só mudam o zoom e o centro. Sem mesa 3D.
+  const arenaView: CameraView = "aerial";
   const cam: Camera = cameraFor(
     stageW,
     stageH,
@@ -999,6 +1090,107 @@ export function BattleArena({
       cameraMode !== "micro",
     );
     return stageToWorld(live, clientX - rect.left, clientY - rect.top);
+  };
+
+  const handlePointerDown = (e: ReactPointerEvent<SVGSVGElement>) => {
+    if (e.button !== undefined && e.button !== 0 && e.pointerType === "mouse") return;
+    pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    const f = cameraFocus ?? { x: WORLD_W / 2, y: WORLD_H / 2, zoom: 1 };
+    if (pointersRef.current.size === 2) {
+      const [a, b] = [...pointersRef.current.values()] as [
+        { x: number; y: number },
+        { x: number; y: number },
+      ];
+      pinchRef.current = {
+        dist: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)),
+        zoom: f.zoom ?? 1,
+        fx: f.x,
+        fy: f.y,
+      };
+      panRef.current = null;
+      pinchedRef.current = true;
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+      return;
+    }
+    panRef.current = {
+      id: e.pointerId,
+      x: e.clientX,
+      y: e.clientY,
+      fx: f.x,
+      fy: f.y,
+      zoom: f.zoom ?? 1,
+      scale: Math.hypot(cam.a, cam.b) || 1,
+      moved: false,
+    };
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+    // Navegadores antigos/sintéticos podem não informar `pointerType`: nesse caso o
+    // toque é tratado como clique imediato (o arrasto real sempre traz "mouse"/"touch").
+    if (!e.pointerType) {
+      panRef.current = null;
+      handlePointer(e);
+    }
+  };
+
+  const handlePointerMove = (e: ReactPointerEvent<SVGSVGElement>) => {
+    if (pointersRef.current.has(e.pointerId)) {
+      pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    }
+    const pinch = pinchRef.current;
+    if (pinch && pointersRef.current.size >= 2) {
+      const [a, b] = [...pointersRef.current.values()] as [
+        { x: number; y: number },
+        { x: number; y: number },
+      ];
+      const dist = Math.max(1, Math.hypot(a.x - b.x, a.y - b.y));
+      setPanning(true);
+      setFreeLook(true);
+      setCameraFocus({
+        x: pinch.fx,
+        y: pinch.fy,
+        zoom: Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, pinch.zoom * (dist / pinch.dist))),
+      });
+      return;
+    }
+    const p = panRef.current;
+    if (!p || p.id !== e.pointerId) return;
+    const dx = e.clientX - p.x;
+    const dy = e.clientY - p.y;
+    if (!p.moved && Math.hypot(dx, dy) < 7) return;
+    p.moved = true;
+    setPanning(true);
+    setFreeLook(true);
+    setCameraFocus({
+      x: p.fx - dx / p.scale,
+      y: p.fy - dy / p.scale,
+      zoom: p.zoom,
+    });
+  };
+
+  const handlePointerUp = (e: ReactPointerEvent<SVGSVGElement>) => {
+    const wasPinching = pinchedRef.current;
+    pointersRef.current.delete(e.pointerId);
+    if (pointersRef.current.size < 2) pinchRef.current = null;
+    const p = panRef.current;
+    panRef.current = null;
+    setPanning(false);
+    if (wasPinching) {
+      if (pointersRef.current.size === 0) pinchedRef.current = false;
+      return;
+    }
+    if (!p || p.id !== e.pointerId) return;
+    if (p.moved) return;
+    handlePointer(e);
+  };
+
+  const handleWheel = (e: ReactWheelEvent<SVGSVGElement>) => {
+    e.preventDefault();
+    const f = cameraFocus ?? { x: WORLD_W / 2, y: WORLD_H / 2, zoom: 1 };
+    const factor = e.deltaY < 0 ? 1.12 : 1 / 1.12;
+    setCameraFocus({
+      x: f.x,
+      y: f.y,
+      zoom: Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, (f.zoom ?? 1) * factor)),
+    });
   };
 
   const handlePointer = (e: ReactPointerEvent<SVGSVGElement>) => {
@@ -1180,14 +1372,13 @@ export function BattleArena({
   // congelar a leitura macro numa versão antiga do exército.
   const units = [...state.blue.units, ...state.red.units];
   const micro = cameraMode === "micro";
-  const microCenter = heroUnit ?? (cameraFocus ? { x: cameraFocus.x, y: cameraFocus.y } : null);
+  const microCenter = cameraFocus ?? (heroUnit ? { x: heroUnit.x, y: heroUnit.y } : null);
   // NÉVOA DE GUERRA: o terço inimigo começa fora do mapa tático. A base e as tropas
   // vermelhas só entram na leitura quando uma força azul cruza a linha ou toma um
   // território do outro lado. O motor continua simulando tudo.
-  const scouted =
-    allyUnits.some((u) => u.alive && !u.hero && u.x >= ENEMY_ZONE_X) ||
-    state.territories.some((t) => t.owner === ally && t.x >= ENEMY_ZONE_X);
-  const fog = !scouted;
+  // MAPA ABERTO: o teatro inteiro fica visível desde o início. A névoa escura
+  // escondia a base inimiga e dava a impressão de que as tropas nasciam do nada.
+  const fog = false;
   const visibleUnits = units.filter((u) => {
     if (micro) {
       if (!u.alive) return false;
@@ -1320,10 +1511,6 @@ export function BattleArena({
         <rect x="0" y="0" width={WORLD_W} height={WORLD_H} fill="url(#groundPatches)" />
         <rect x="0" y="0" width={WORLD_W} height={WORLD_H} fill="url(#groundTex)" />
         <rect x="0" y="0" width={WORLD_W} height={WORLD_H} fill="url(#groundGrain)" />
-        <rect x="0" y="0" width={WORLD_W} height={WORLD_H} fill="url(#groundDepth)" />
-        {/* ATMOSFERA: névoa fria no fundo (longe) e luz quente na frente (perto). A
-            câmera inclinada ganha profundidade sem escurecer o centro da leitura. */}
-        <rect x="0" y="0" width={WORLD_W} height={WORLD_H} fill="url(#fieldAtmosphere)" />
         {arena.terrain === "Cidade" && (
           <g opacity={groundArt ? 0.35 : 1}>
             <CityStreets ground={ground} />
@@ -1404,20 +1591,6 @@ export function BattleArena({
             />
           ))}
         </g>
-
-        {/* TINTO DE INFLUÊNCIA: radial nos cantos (noroeste aliado, sudeste inimigo).
-          O centro do teatro fica neutro, então o campo lê como território disputado
-          e não como duas metades pintadas. */}
-        <rect x="0" y="0" width={WORLD_W} height={WORLD_H} fill="url(#allyZone)" />
-        <rect x="0" y="0" width={WORLD_W} height={WORLD_H} fill="url(#enemyZone)" />
-        <rect
-          x="0"
-          y="0"
-          width={WORLD_W}
-          height={WORLD_H}
-          fill="url(#fieldVignette)"
-          pointerEvents="none"
-        />
 
         {/* Moldura do tabuleiro: a "linha de fora a fora" que fecha o mapa (como o
           contorno de um mapa-múndi). Dupla: brilho interno + traço escuro externo. */}
@@ -1581,8 +1754,14 @@ export function BattleArena({
         )[0]
     : undefined;
   const mandateProduce = (cardId: string) => {
-    if (!selectedUnit || !nearestOwnedTerritory) return;
-    setProduction(state, ally, mandateSel, [cardId], nearestOwnedTerritory.id);
+    if (!selectedUnit) return;
+    const territoryId = selectedUnit.prodTerritoryId ?? nearestOwnedTerritory?.id;
+    if (!territoryId) return;
+    addProduction(state, ally, mandateSel, cardId, territoryId);
+  };
+  const toggleProductionRepeat = () => {
+    if (!selectedUnit) return;
+    setProductionRepeat(state, ally, mandateSel, !selectedUnit.prodRepeat);
   };
   const bridgeSite = selectedUnit
     ? state.bridges
@@ -1598,10 +1777,25 @@ export function BattleArena({
     setBridgeMission(state, ally, mandateSel, bridgeSite.id);
   };
   const menuPoint = selectedUnit ? projectPoint(cam, selectedUnit.x, selectedUnit.y) : null;
-  const producerOptions =
-    selectedUnit?.builder && selectedUnit.producer?.length
-      ? selectedUnit.producer.filter((p) => militaryById(p.cardId)).slice(0, 6)
-      : [];
+  const producerOptions = selectedUnit?.builder && selectedUnit.producer?.length
+    ? selectedUnit.producer
+        .filter((p) => militaryById(p.cardId))
+        .filter(
+          (p) =>
+            !selectedUnit.factoryType ||
+            factoryTypeForCard(p.cardId) === selectedUnit.factoryType,
+        )
+        .slice(0, 8)
+    : [];
+  const factoryTitle = selectedUnit?.factoryType
+    ? factoryLabel(selectedUnit.factoryType)
+    : "Escolha a fábrica";
+  const prodCard = selectedUnit?.prodCardId ? militaryById(selectedUnit.prodCardId) : null;
+  const prodEntry = selectedUnit?.producer?.find((p) => p.cardId === selectedUnit.prodCardId);
+  const prodPct = prodEntry
+    ? Math.min(1, (selectedUnit?.prodProgress ?? 0) / Math.max(1, prodEntry.buildTime))
+    : 0;
+  const prodQueue = selectedUnit?.prodQueue ?? [];
   const menuStyle = menuPoint
     ? {
         left: Math.min(Math.max(menuPoint.x + 14, 8), Math.max(8, stageW - 208)),
@@ -1623,7 +1817,7 @@ export function BattleArena({
           groundArt
             ? {
                 backgroundImage: `url(${groundArt.src})`,
-                filter: "brightness(0.42) saturate(0.82)",
+                filter: "brightness(1.02) saturate(1.05)",
               }
             : { backgroundColor: ground.base }
         }
@@ -1638,15 +1832,14 @@ export function BattleArena({
       )}
       {micro && !heroUnit && (
         <>
-          {/* MICRO: recorte da cidade atual. Sem vinheta de "lente": o campo continua
-              legível e o jogador vê as ruas, as tropas e as construções do setor. */}
+          {/* MICRO: recorte do mesmo mapa 2D no setor do chanceler. */}
           <div
             aria-hidden
             className="pointer-events-none absolute inset-0 z-20 border border-primary/15"
           />
           <div className="pointer-events-none absolute left-3 top-32 z-30 border-l border-primary/60 pl-2">
             <p className="font-mono text-[8px] uppercase tracking-[0.26em] text-primary">
-              Micro · Cidade atual · 3D
+              Micro · Setor do chanceler · 2D
             </p>
             <p className="font-display text-lg leading-tight text-foreground">Setor em disputa</p>
             <p className="font-mono text-[9px] uppercase tracking-wider text-muted-foreground">
@@ -1658,6 +1851,9 @@ export function BattleArena({
       <div
         ref={stageRef}
         data-testid="battle-stage"
+        data-camera-x={cameraFocus?.x ?? WORLD_W / 2}
+        data-camera-y={cameraFocus?.y ?? WORLD_H / 2}
+        data-camera-zoom={cameraFocus?.zoom ?? 1}
         className="relative flex h-full w-full items-center justify-center"
       >
         {/* A câmera é uma MATRIZ do SVG (escala uniforme + giro em retrato), aplicada ao
@@ -1670,18 +1866,28 @@ export function BattleArena({
           shapeRendering="geometricPrecision"
           className={cn(
             "h-full w-full touch-none select-none",
-            operationActive || grenadeMode ? "cursor-crosshair" : "cursor-default",
+            panning
+              ? "cursor-grabbing"
+              : operationActive || grenadeMode
+                ? "cursor-crosshair"
+                : "cursor-grab",
           )}
           style={{
             transform: cameraMatrix3d(cam, stageW, stageH),
             transformOrigin: "0 0",
             transformStyle: "preserve-3d",
             willChange: "transform",
-            // Seguir o chanceler/voltar ao mapa inteiro desliza em vez de saltar.
-            transition: "transform 480ms cubic-bezier(0.2, 0.8, 0.2, 1)",
+            // Arrastar é 1:1; trocar de câmera desliza em vez de saltar.
+            transition: panning ? "none" : "transform 480ms cubic-bezier(0.2, 0.8, 0.2, 1)",
           }}
-          onPointerDown={handlePointer}
-          onPointerMove={handleMove}
+          onPointerDown={handlePointerDown}
+          onPointerMove={(e) => {
+            handlePointerMove(e);
+            handleMove(e);
+          }}
+          onPointerUp={handlePointerUp}
+          onPointerCancel={handlePointerUp}
+          onWheel={handleWheel}
           onPointerLeave={clearGhost}
           onDragOver={(e) => {
             if (!onDropCard) return;
@@ -1727,9 +1933,9 @@ export function BattleArena({
             {/* LUZ DA MESA: brilho quente de noroeste e sombra para sudeste — o campo
                 passa a ter uma fonte de luz coerente com o relevo e as peças. */}
             <linearGradient id="fieldLight" x1="0" y1="0" x2="0.85" y2="1">
-              <stop offset="0%" stopColor="oklch(0.98 0.04 95)" stopOpacity="0.17" />
+              <stop offset="0%" stopColor="oklch(0.98 0.04 95)" stopOpacity="0.06" />
               <stop offset="40%" stopColor="oklch(1 0 0)" stopOpacity="0" />
-              <stop offset="100%" stopColor="oklch(0 0 0)" stopOpacity="0.34" />
+              <stop offset="100%" stopColor="oklch(0 0 0)" stopOpacity="0.06" />
             </linearGradient>
             {/* Vinheta do teatro: escurece as beiradas e concentra o olho no centro. */}
             <radialGradient
@@ -1939,6 +2145,42 @@ export function BattleArena({
                 <TerritoryMacroBadge key={`macro-${t.id}`} territory={t} state={state} cam={cam} />
               ))}
 
+            {/* PORTÕES DOS MÓDULOS: as colunas são separadas por uma linha de
+                controle. Fechado = parede vermelha; aberto = passagem aliada. */}
+            {!micro &&
+              [1, 2, 3, 4].map((i) => {
+                const x = (WORLD_W / MODULE_GROUPS.length) * i;
+                const before = moduleControl(i - 1);
+                const after = moduleControl(i);
+                const tone =
+                  before === "inimigo" || after === "inimigo"
+                    ? "var(--destructive)"
+                    : before === "aliado" && after === "aliado"
+                      ? "var(--ally)"
+                      : "var(--primary)";
+                return (
+                  <g key={`gate-${i}`} pointerEvents="none">
+                    <line
+                      x1={x}
+                      y1={2}
+                      x2={x}
+                      y2={WORLD_H - 2}
+                      stroke={tone}
+                      strokeWidth={0.18}
+                      strokeDasharray="1.4 1.2"
+                      opacity={0.45}
+                    />
+                    <polygon
+                      points={`${x},${WORLD_H / 2 - 1.6} ${x + 1.4},${WORLD_H / 2} ${x},${
+                        WORLD_H / 2 + 1.6
+                      } ${x - 1.4},${WORLD_H / 2}`}
+                      fill={tone}
+                      opacity={0.75}
+                    />
+                  </g>
+                );
+              })}
+
             {/* NÉVOA DE GUERRA: cobre o terço inimigo até o reconhecimento. A base
                 adversária não aparece no macro inicial — o jogador vê só o campo que
                 pode dominar e construir. */}
@@ -2050,16 +2292,6 @@ export function BattleArena({
           </g>
         </svg>
 
-        {cameraMode === "micro" && heroUnit && (
-          <City3DView
-            hero={heroUnit}
-            units={[...allyUnits, ...foeUnits]}
-            cityName={state.config.arena.name}
-            onDrive={(dx, dy) => onDriveHero?.(dx, dy)}
-            onExit={() => chooseCameraMode("macro")}
-          />
-        )}
-
         {fog &&
           (() => {
             const p = projectPoint(cam, ENEMY_ZONE_X + (WORLD_W - ENEMY_ZONE_X) / 2, WORLD_H / 2);
@@ -2080,10 +2312,79 @@ export function BattleArena({
               </div>
             );
           })()}
+
+        {/* MAPA ESTRATÉGICO: no zoom aberto, os cinco módulos ficam visíveis e
+            clicáveis. Entrar num módulo desce a câmera para o bloco do chanceler. */}
+        {!micro && (
+          <>
+            <div className="pointer-events-none absolute inset-x-0 top-12 z-20 flex justify-center">
+              <div className="border border-primary/35 bg-background/80 px-3 py-1 text-center backdrop-blur-sm">
+                <p className="font-mono text-[9px] font-bold uppercase tracking-[0.24em] text-primary">
+                  Mapa estratégico · 5 módulos
+                </p>
+                <p className="font-mono text-[8px] uppercase tracking-[0.16em] text-muted-foreground">
+                  toque num módulo para entrar no bloco
+                </p>
+              </div>
+            </div>
+            {MODULE_GROUPS.map((group, index) => {
+              const p = projectPoint(cam, group.x, group.y);
+              const status = moduleControl(index);
+              const tone =
+                status === "aliado"
+                  ? "border-allied/70 text-allied"
+                  : status === "inimigo"
+                    ? "border-destructive/70 text-destructive"
+                    : "border-primary/60 text-primary";
+              return (
+                <button
+                  key={group.label}
+                  type="button"
+                  data-testid={`module-${group.label.toLowerCase()}`}
+                  data-status={status}
+                  onClick={() => focusModule(index)}
+                  title={`Entrar no ${group.name}`}
+                  className={`absolute z-20 flex -translate-x-1/2 -translate-y-1/2 flex-col items-center gap-0.5 border bg-background/85 px-2 py-1 shadow-lg backdrop-blur-sm transition hover:bg-primary/15 ${tone}`}
+                  style={{ left: p.x, top: p.y }}
+                >
+                  <span className="font-display text-sm font-black leading-none">
+                    {group.label}
+                  </span>
+                  <span className="font-mono text-[8px] uppercase tracking-[0.14em]">
+                    {group.name}
+                  </span>
+                  <span className="font-mono text-[7px] uppercase tracking-[0.18em] opacity-80">
+                    {status}
+                  </span>
+                </button>
+              );
+            })}
+          </>
+        )}
+            {moduleIntro && (
+              <div
+                data-testid="module-intro"
+                className="pointer-events-none absolute inset-0 z-40 flex flex-col items-center justify-center overflow-hidden"
+              >
+                <div className="absolute inset-0 bg-[radial-gradient(circle_at_center,transparent_10%,rgba(6,8,6,0.72)_78%)]" />
+                <div className="absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-primary/70 to-transparent" />
+                <div className="absolute inset-x-0 bottom-0 h-px bg-gradient-to-r from-transparent via-primary/70 to-transparent" />
+                <div className="relative flex flex-col items-center gap-1">
+                  <span className="font-mono text-[10px] uppercase tracking-[0.5em] text-primary/80">
+                    entrando no módulo
+                  </span>
+                  <span className="animate-intro-title font-display text-6xl font-black tracking-[0.18em] text-primary drop-shadow-[0_0_24px_rgba(212,175,55,0.45)]">
+                    {moduleIntro.label}
+                  </span>
+                  <span className="animate-intro-sub font-mono text-xs uppercase tracking-[0.42em] text-foreground/80">
+                    {moduleIntro.name}
+                  </span>
+                </div>
+              </div>
+            )}
       </div>
 
-      {/* CÂMERA: MACRO abre o mapa inteiro com força e composição de cada setor; MICRO
-          desce na cidade atual. O minimapa continua como atalho de navegação. */}
+      {/* CÂMERA: MACRO e MICRO são o mesmo mapa 2D; o minimapa é o atalho de navegação. */}
       <div className="pointer-events-none absolute right-2 top-32 z-30 flex w-44 flex-col items-end gap-1">
         <div className="pointer-events-auto grid w-full grid-cols-2 overflow-hidden border border-border/80 bg-background/90 shadow-lg backdrop-blur-sm">
           <button
@@ -2092,7 +2393,7 @@ export function BattleArena({
             disabled={!heroUnit}
             aria-pressed={cameraMode === "micro"}
             data-testid="camera-micro"
-            title={heroUnit ? "Cidade atual" : "Chanceler não está em campo"}
+            title={heroUnit ? "Aproximar o mapa no chanceler" : "Chanceler não está em campo"}
             className={cn(
               "flex flex-col items-center gap-0.5 px-1.5 py-1.5 font-mono uppercase tracking-[0.14em] transition disabled:cursor-not-allowed disabled:opacity-35",
               cameraMode === "micro"
@@ -2100,15 +2401,15 @@ export function BattleArena({
                 : "text-muted-foreground hover:bg-primary/10 hover:text-primary",
             )}
           >
-            <span className="text-[11px] font-bold">Micro</span>
-            <span className="text-[7px] tracking-[0.12em] opacity-75">3D</span>
+            <span className="text-[11px] font-bold">Aproximar</span>
+            <span className="text-[7px] tracking-[0.12em] opacity-75">2D</span>
           </button>
           <button
             type="button"
             onClick={() => chooseCameraMode("macro")}
             aria-pressed={cameraMode === "macro"}
             data-testid="camera-macro"
-            title="Mapa inteiro com força e composição de cada setor"
+            title="Voltar ao setor do chanceler (mapa 2D aproximado)"
             className={cn(
               "flex flex-col items-center gap-0.5 border-l border-border/70 px-1.5 py-1.5 font-mono uppercase tracking-[0.14em] transition",
               cameraMode === "macro"
@@ -2220,25 +2521,70 @@ export function BattleArena({
           </div>
           {producerOptions.length > 0 && (
             <div className="mt-1 border-t border-border/60 pt-1">
-              <div className="mb-0.5 font-mono text-[8px] uppercase tracking-wider text-muted-foreground">
-                Produzir no canteiro
+              <div className="mb-0.5 flex items-center justify-between font-mono text-[8px] uppercase tracking-wider text-muted-foreground">
+                <span>{factoryTitle}</span>
+                <span className="text-primary/80">
+                  {selectedUnit.factoryType ? "operando" : "1 por engenheiro"}
+                </span>
               </div>
               <div className="flex flex-wrap gap-1">
-                {producerOptions.map((p) => {
+                {producerOptions.map((p, index) => {
                   const card = militaryById(p.cardId);
                   return (
                     <button
                       key={p.cardId}
                       type="button"
                       onClick={() => mandateProduce(p.cardId)}
-                      title={`${card?.name ?? p.cardId} · ${p.buildTime}s`}
+                      title={`Adicionar ${card?.name ?? p.cardId} à fila · ${p.buildTime}s`}
                       className="border border-border px-1 py-0.5 font-mono text-[8px] uppercase tracking-wider text-muted-foreground transition hover:border-primary hover:text-primary"
                     >
+                      <span className="mr-0.5 text-primary/80">N{index + 1}</span>
                       {card?.short ?? p.cardId}
                     </button>
                   );
                 })}
               </div>
+              {(prodCard || prodQueue.length > 0) && (
+                <div className="mt-1 border-t border-primary/25 pt-1" data-testid="factory-line">
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="truncate font-mono text-[8px] uppercase tracking-wider text-primary">
+                      {selectedUnit.factoryType ? factoryLabel(selectedUnit.factoryType) : "Fábrica"} ·{" "}
+                      {selectedUnit.prodRepeat ? "ciclo" : "uma vez"}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={toggleProductionRepeat}
+                      className={`border px-1 py-0.5 font-mono text-[7px] uppercase tracking-wider transition ${
+                        selectedUnit.prodRepeat
+                          ? "border-primary text-primary"
+                          : "border-border text-muted-foreground hover:border-primary hover:text-primary"
+                      }`}
+                    >
+                      {selectedUnit.prodRepeat ? "Repetindo" : "Repetir"}
+                    </button>
+                  </div>
+                  {prodCard && (
+                    <div className="mt-0.5">
+                      <div className="flex items-center justify-between font-mono text-[8px] uppercase tracking-wider text-foreground/80">
+                        <span className="truncate">{prodCard.short}</span>
+                        <span>{Math.round(prodPct * 100)}%</span>
+                      </div>
+                      <div className="mt-0.5 h-1 w-full overflow-hidden bg-border/60">
+                        <div
+                          className="h-full bg-primary transition-[width] duration-200"
+                          style={{ width: `${Math.round(prodPct * 100)}%` }}
+                        />
+                      </div>
+                    </div>
+                  )}
+                  {prodQueue.length > 0 && (
+                    <div className="mt-0.5 truncate font-mono text-[7px] uppercase tracking-wider text-muted-foreground">
+                      Fila: {prodQueue.slice(0, 4).map((id) => militaryById(id)?.short ?? id).join(" · ")}
+                      {prodQueue.length > 4 ? ` +${prodQueue.length - 4}` : ""}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -2649,7 +2995,7 @@ function StructureGlyph({
   const damaged = hpPct < 0.5;
   const critical = hpPct < 0.2;
   return (
-    <g>
+    <g data-structure={s.kind} data-structure-side={s.side}>
       {s.underConstruction && (
         <circle
           cx={s.x}
@@ -4059,7 +4405,34 @@ function UnitGlyph({
       data-model={unit.model}
       data-side={unit.side}
       data-hero={unit.hero ? "true" : undefined}
+      data-unmanned={unit.unmanned ? "true" : undefined}
     >
+      {/* BLINDADO VAZIO: anel tracejado e etiqueta. O veículo não anda nem atira até
+          um fuzileiro do mesmo bloco chegar e assumir a tripulação. */}
+      {unit.unmanned && (
+        <g>
+          <circle
+            cx={unit.x}
+            cy={unit.y}
+            r={r + 1.4}
+            fill="none"
+            stroke="var(--primary)"
+            strokeWidth="0.32"
+            strokeDasharray="0.9 0.7"
+            opacity={0.9}
+          />
+          <text
+            x={unit.x}
+            y={unit.y - r - 1.8}
+            textAnchor="middle"
+            fontSize="1.5"
+            fill="var(--primary)"
+            opacity={0.95}
+          >
+            SEM TRIPULAÇÃO
+          </text>
+        </g>
+      )}
       {/* RASTRO DE ESTEIRA: par de linhas atrás do veículo, na direção contrária à mira.
           Só nos blindados/artilharia rebocados — infantaria não deixa rastro. */}
       {tracked && (

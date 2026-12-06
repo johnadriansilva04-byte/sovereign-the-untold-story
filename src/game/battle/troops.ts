@@ -1,7 +1,7 @@
 // EFETIVO E CONTRAPESOS — a guerra passa a ser medida em SOLDADOS, não em Sov.
 //
 // Regras (a mesma para os dois chanceleres, sem vantagem de partida):
-//  1. Cada lado entra com o MESMO efetivo (50 soldados por padrão). Nada de economia
+//  1. Cada lado entra com o MESMO efetivo (200 soldados por padrão). Nada de economia
 //     assimétrica na largada: quem decide é a escolha das cartas, não o recurso.
 //  2. Enviar uma carta CUSTA soldados: a força da carta (squad) vezes o tamanho do
 //     homem por categoria. Canhão custa mais gente que fuzileiro? Não — custa menos
@@ -9,15 +9,17 @@
 //  3. CICLO DE CONTRAPESOS de seis pontas: cada categoria vence UMA e perde para UMA.
 //     Canhão contra fuzileiro é vitória do canhão; canhão contra reconhecimento é
 //     derrota. Nenhuma categoria é imbatível.
-//  4. Território é POSIÇÃO, não direito: ele decide de onde você atira, não quantos
-//     soldados você tem. O efetivo nunca cresce por conquista.
+//  4. Território é POSIÇÃO, não direito: ele decide de onde você atira. As FÁBRICAS
+//     territoriais (vilarejos e engenheiros) produzem tropa nova além da reserva
+//     inicial — por isso o efetivo de campo pode passar dos 200 iniciais.
 //  5. ASSINATURA: toda carta tem uma habilidade própria e um NEMESIS — a única carta
 //     do ciclo capaz de derrubá-la com vantagem. Sem exceção, sem imunidade.
 
 import type { Card, UnitCategory } from "./types";
 
-// Efetivo inicial igual para os dois lados: 50 soldados, distribuídos entre as cartas.
-export const TROOP_POOL = 50;
+// Efetivo inicial igual para os dois lados: 200 soldados, distribuídos entre as cartas.
+// As fábricas produzem tropa adicional no campo sem gastar esta reserva.
+export const TROOP_POOL = 200;
 
 // Homens por unidade gerada. Infantaria é gente; blindado é tripulação pequena e
 // material caro — por isso um tanque custa menos SOLDADOS e mais Sov.

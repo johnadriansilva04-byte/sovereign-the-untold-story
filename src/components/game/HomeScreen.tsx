@@ -1,10 +1,12 @@
 import { Link } from "@tanstack/react-router";
+import { useId, useState } from "react";
 import {
   ArrowRight,
   BookOpen,
   Crosshair,
   Flag,
   Shield,
+  Star,
   Swords,
   Trophy,
   Users,
@@ -13,6 +15,11 @@ import {
 import type { ReactNode } from "react";
 
 import hero from "@/assets/hero-sovereign.jpg";
+import { AmbientFX } from "@/components/fx/AmbientFX";
+import { CountUp } from "@/components/fx/CountUp";
+import { Frame } from "@/components/fx/Frame";
+import { RankInsignia } from "@/components/fx/RankInsignia";
+import { WarTicker } from "@/components/fx/WarTicker";
 import { Footer, Panel } from "@/components/game/shell";
 import { cn } from "@/lib/utils";
 import { chapters } from "@/game/campaign";
@@ -54,6 +61,7 @@ const menu = [
 ] as const;
 
 export function HomeScreen() {
+  const [archiveOpen, setArchiveOpen] = useState(false);
   const { profile } = useProfile();
   const legacy = campaignLegacy(profile);
   const completed = chapterMeta.filter(
@@ -77,36 +85,62 @@ export function HomeScreen() {
     return { act, done, total: all.length, current: all.some((c) => c.id === currentMeta.id) };
   });
 
+  const wires = chapters
+    .slice(Math.max(0, currentMeta.number - 1), Math.max(0, currentMeta.number - 1) + 9)
+    .map((chapter) => `${chapter.act} · ${chapter.title}`);
+
   return (
-    <div className="relative min-h-[calc(100dvh-3.5rem)] overflow-x-hidden">
-      <section className="relative flex min-h-[calc(100dvh-3.5rem)] flex-col overflow-hidden">
+    <div className="relative h-[100dvh] overflow-hidden">
+      <section className="relative flex h-full flex-col overflow-hidden">
         <img
           src={hero}
           alt="Pracinha da FEB nos Apeninos diante de uma cidade moderna"
           width={1920}
           height={1088}
-          className="absolute inset-0 h-full w-full object-cover opacity-65"
+          className="absolute inset-0 h-full w-full scale-105 object-cover opacity-70"
         />
+        <div className="absolute inset-0 bg-[linear-gradient(90deg,oklch(0.1_0.01_120/0.92)_0%,oklch(0.1_0.01_120/0.55)_42%,oklch(0.1_0.01_120/0.28)_70%,oklch(0.1_0.01_120/0.72)_100%)]" />
         <div className="absolute inset-0 bg-vignette" />
-        <div className="absolute inset-0 scanlines opacity-70" />
+        <AmbientFX embers={42} />
 
-        <div className="relative z-10 flex flex-1 flex-col px-5 py-4 md:px-16 md:py-8">
+        <div className="relative z-10 flex flex-1 flex-col px-5 py-4 md:px-16 md:py-7">
           <div className="flex flex-wrap items-center justify-between gap-2 label-mono">
-            <span>SOVEREIGN · motor de batalha</span>
-            <span className="animate-flicker text-primary">
-              ● {profile.displayName || "Comandante"} · {legacy.rank.name}
+            <span className="flex items-center gap-2">
+              <span className="h-px w-6 bg-primary/70" />
+              Sovereign · mesa de operações
+            </span>
+            <span className="flex items-center gap-2 text-primary">
+              <span className="h-1.5 w-1.5 animate-blink rounded-full bg-primary" />
+              {profile.displayName || "Comandante"} · {legacy.rank.name}
+              <button
+                type="button"
+                onClick={() => setArchiveOpen(true)}
+                className="border border-primary/40 px-1.5 py-0.5 text-[8px] uppercase tracking-wider text-primary transition hover:bg-primary/10"
+              >
+                Arquivo
+              </button>
             </span>
           </div>
 
-          <div className="mt-6 grid flex-1 items-center gap-6 lg:grid-cols-[1.15fr_0.85fr] lg:gap-12">
+          <div className="mt-6 grid flex-1 items-center gap-8 lg:grid-cols-[1.12fr_0.88fr] lg:gap-12">
             <div className="animate-rise">
-              <p className="label-mono text-primary">
-                Estratégia geopolítica · Combate em tempo real
+              <p className="label-mono flex items-center gap-2 text-primary">
+                <span className="h-px w-8 bg-primary/70" />
+                Estratégia geopolítica · combate em tempo real
               </p>
-              <h1 className="mt-1 text-6xl font-black uppercase leading-[0.82] sm:text-7xl md:text-[8.5rem]">
-                Sovereign
-              </h1>
-              <p className="mt-2 max-w-xl font-serif text-xl italic text-foreground/90 md:text-3xl">
+              <div className="relative mt-1 w-fit">
+                <span
+                  aria-hidden
+                  className="pointer-events-none absolute left-2 top-2 select-none font-display text-[clamp(3.4rem,11vw,8.6rem)] font-black uppercase leading-[0.8] text-transparent"
+                  style={{ WebkitTextStroke: "1px oklch(0.82 0.14 82 / 0.28)" }}
+                >
+                  Sovereign
+                </span>
+                <h1 className="text-brass-shine relative font-display text-[clamp(3.4rem,11vw,8.6rem)] font-black uppercase leading-[0.8] tracking-[-0.01em]">
+                  Sovereign
+                </h1>
+              </div>
+              <p className="mt-3 max-w-xl border-l-2 border-primary/60 pl-3 font-serif text-xl italic leading-snug text-foreground/90 md:text-3xl">
                 Conquiste território. Construa bases. Domine o campo.
               </p>
               <p className="mt-3 max-w-xl text-sm leading-relaxed text-foreground/75">
@@ -117,14 +151,14 @@ export function HomeScreen() {
               <div className="mt-5 flex flex-wrap gap-2">
                 <Link
                   to="/campanha"
-                  className="inline-flex items-center gap-2 bg-primary px-7 py-3 font-mono text-sm uppercase tracking-[0.22em] text-primary-foreground shadow-brass transition hover:brightness-110"
+                  className="btn-shine inline-flex items-center gap-2 bg-primary px-7 py-3 font-mono text-sm uppercase tracking-[0.22em] text-primary-foreground shadow-brass transition hover:brightness-110"
                 >
                   {campaignDone ? "Rever campanha" : "Continuar campanha"}
                   <ArrowRight className="h-4 w-4" />
                 </Link>
                 <Link
                   to="/multiplayer"
-                  className="inline-flex items-center gap-2 border border-primary px-7 py-3 font-mono text-sm uppercase tracking-[0.22em] text-primary transition hover:bg-primary/10"
+                  className="inline-flex items-center gap-2 border border-primary/70 bg-background/20 px-7 py-3 font-mono text-sm uppercase tracking-[0.22em] text-primary backdrop-blur transition hover:bg-primary/10"
                 >
                   Levar legado ao 1v1
                   <Swords className="h-4 w-4" />
@@ -132,35 +166,50 @@ export function HomeScreen() {
               </div>
 
               <div className="mt-5 grid max-w-xl grid-cols-3 gap-2">
-                <HeroStat label="Operações" value={`${completed}/${totalChapters}`} />
-                <HeroStat label="Legado" value={`${legacy.points} pts`} />
+                <HeroStat
+                  label="Operações"
+                  value={
+                    <span>
+                      {completed}
+                      <span className="text-muted-foreground">/{totalChapters}</span>
+                    </span>
+                  }
+                />
+                <HeroStat label="Legado" value={<CountUp value={legacy.points} />} suffix="pts" />
                 <HeroStat label="Força inicial" value={legacy.initialForce} accent />
               </div>
             </div>
 
             <div
-              className="hud-panel hud-corners animate-rise p-4 md:p-5"
+              className="hud-panel hud-corners surface-command animate-rise relative overflow-hidden p-4 md:p-5"
               style={{ animationDelay: "0.15s" }}
             >
-              <div className="flex items-center justify-between gap-2">
-                <p className="label-mono text-primary">
+              <Frame className="text-primary/50" />
+              <span
+                aria-hidden
+                className="pointer-events-none absolute -right-10 -top-10 h-40 w-40 rounded-full bg-primary/15 blur-3xl"
+              />
+              <Radar className="pointer-events-none absolute -right-8 -top-8 h-40 w-40 text-primary/25" />
+              <div className="relative flex items-center justify-between gap-2">
+                <p className="label-mono flex items-center gap-2 text-primary">
+                  <span className="h-1 w-1 rotate-45 bg-primary" />
                   {campaignDone ? "Campanha concluída" : "Teatro agora"}
                 </p>
                 <span className="border border-border px-2 py-0.5 font-mono text-[9px] uppercase tracking-wider text-muted-foreground">
                   {currentMeta.difficulty}
                 </span>
               </div>
-              <p className="mt-1 font-mono text-[10px] uppercase tracking-[0.2em] text-muted-foreground">
+              <p className="relative mt-1 font-mono text-[10px] uppercase tracking-[0.2em] text-muted-foreground">
                 Operação {String(currentMeta.number).padStart(2, "0")} / {totalChapters}
               </p>
-              <h2 className="mt-1 font-display text-4xl font-black uppercase leading-[0.9] md:text-5xl">
+              <h2 className="text-brass-shine relative mt-1 font-display text-4xl font-black uppercase leading-[0.9] md:text-5xl">
                 {currentChapter?.title ?? "A guerra continua"}
               </h2>
-              <p className="mt-2 line-clamp-3 font-serif text-sm italic leading-relaxed text-foreground/80">
+              <p className="relative mt-2 line-clamp-3 font-serif text-sm italic leading-relaxed text-foreground/80 max-sm:hidden">
                 {currentMeta.intro}
               </p>
 
-              <div className="mt-3 flex flex-wrap gap-1.5 font-mono text-[9px] uppercase tracking-wider">
+              <div className="relative mt-3 flex flex-wrap gap-1.5 font-mono text-[9px] uppercase tracking-wider max-sm:hidden">
                 <HeroTag icon={<Flag className="h-3 w-3" />}>
                   {mission?.terrain ?? "Teatro"}
                 </HeroTag>
@@ -172,22 +221,34 @@ export function HomeScreen() {
                 </HeroTag>
               </div>
 
-              <div className="mt-3">
+              <div className="relative mt-3">
                 <div className="flex items-center justify-between font-mono text-[9px] uppercase tracking-wider text-muted-foreground">
                   <span>Progresso da guerra</span>
-                  <span className="text-foreground">
+                  <span className="text-foreground tabular-nums">
                     {completed}/{totalChapters}
                   </span>
                 </div>
-                <div className="mt-1 h-1.5 overflow-hidden bg-muted">
-                  <div
-                    className="h-full bg-primary transition-all"
-                    style={{ width: `${(completed / totalChapters) * 100}%` }}
-                  />
+                <div className="mt-1 flex gap-[2px]">
+                  {chapterMeta.map((m) => {
+                    const status = profile.chapters[m.id]?.status;
+                    return (
+                      <span
+                        key={m.id}
+                        className={cn(
+                          "h-1.5 flex-1",
+                          status === "concluido"
+                            ? "bg-primary"
+                            : m.id === currentMeta.id
+                              ? "animate-blink bg-primary/70"
+                              : "bg-muted",
+                        )}
+                      />
+                    );
+                  })}
                 </div>
               </div>
 
-              <div className="mt-3 border-t border-border/60 pt-2">
+              <div className="relative mt-3 border-t border-border/60 pt-2 max-sm:hidden">
                 <p className="label-mono text-[9px]">Padrão do inimigo</p>
                 <p className="font-mono text-[10px] uppercase tracking-wider text-primary">
                   {doctrine?.name ?? "Não identificado"}
@@ -199,7 +260,7 @@ export function HomeScreen() {
 
               <Link
                 to="/campanha"
-                className="mt-3 flex items-center justify-between gap-2 bg-primary px-4 py-2.5 font-mono text-[10px] font-bold uppercase tracking-[0.2em] text-primary-foreground transition hover:brightness-110"
+                className="btn-shine relative mt-3 flex items-center justify-between gap-2 bg-primary px-4 py-2.5 font-mono text-[10px] font-bold uppercase tracking-[0.2em] text-primary-foreground transition hover:brightness-110"
               >
                 {campaignDone ? "Rever operações" : "Entrar na operação"}
                 <ArrowRight className="h-4 w-4" />
@@ -207,37 +268,82 @@ export function HomeScreen() {
             </div>
           </div>
 
-          <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-border/50 pt-2 font-mono text-[9px] uppercase tracking-[0.18em] text-muted-foreground/70">
-            <span>UM JOGO VARIANT · EM HOMENAGEM À FORÇA EXPEDICIONÁRIA BRASILEIRA</span>
-            <span className="text-primary">CAMPANHA → LEGADO → 1V1</span>
+          <WarTicker items={wires} className="-mx-5 mt-5 md:-mx-16" />
+
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 font-mono text-[9px] uppercase tracking-[0.18em] text-muted-foreground/70">
+            <span>Um jogo Variant · em homenagem à Força Expedicionária Brasileira</span>
+            <span className="flex items-center gap-2 text-primary">
+              <Star className="h-2.5 w-2.5" fill="currentColor" />
+              Campanha → legado → 1v1
+            </span>
           </div>
         </div>
       </section>
 
-      <section className="relative border-t border-border bg-background/95 px-5 py-8 md:px-16">
+      <section
+        className={cn(
+          "relative border-t border-border bg-background/95 px-5 py-8 md:px-16",
+          archiveOpen ? "fixed inset-0 z-50 overflow-y-auto" : "hidden",
+        )}
+        aria-hidden={!archiveOpen}
+      >
+        {archiveOpen && (
+          <button
+            type="button"
+            onClick={() => setArchiveOpen(false)}
+            className="fixed right-4 top-4 z-[60] border border-border bg-background px-3 py-1.5 font-mono text-[10px] uppercase tracking-wider text-muted-foreground shadow-lg transition hover:border-primary hover:text-primary"
+          >
+            Fechar arquivo ✕
+          </button>
+        )}
         <div className="mx-auto max-w-7xl">
+          <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
+            <div>
+              <p className="label-mono flex items-center gap-2 text-primary">
+                <span className="h-px w-6 bg-primary/70" />
+                Arquivo de guerra
+              </p>
+              <h2 className="text-brass mt-1 font-display text-3xl font-black uppercase leading-none">
+                Seu legado em números
+              </h2>
+            </div>
+            <div className="flex items-center gap-3 font-mono text-[9px] uppercase tracking-[0.18em] text-muted-foreground">
+              <span className="flex items-center gap-1.5">
+                <RankInsignia tier={legacy.rank.tier} className="h-5 w-5 text-primary" />
+                {legacy.rank.name}
+              </span>
+              <span className="text-border">|</span>
+              <span>tier {legacy.rank.tier}/6</span>
+            </div>
+          </div>
+
           <div className="grid gap-4 lg:grid-cols-3">
             <Panel
               title="Legado de guerra"
               action={<span className="label-mono text-primary">{legacy.rank.name}</span>}
             >
               <div className="flex items-end justify-between gap-3">
-                <div>
-                  <p className="font-display text-4xl font-black uppercase leading-none">
-                    {legacy.points}
-                    <span className="ml-1 font-mono text-xs font-normal text-muted-foreground">
-                      pts
-                    </span>
-                  </p>
-                  <p className="mt-1 font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
-                    {legacy.chaptersWon}/{legacy.totalChapters} frentes · {legacy.campaignWins}{" "}
-                    vitórias
-                  </p>
+                <div className="flex items-center gap-3">
+                  <span className="flex h-12 w-12 items-center justify-center border border-primary/40 bg-primary/5">
+                    <RankInsignia tier={legacy.rank.tier} className="h-7 w-7 text-primary" />
+                  </span>
+                  <div>
+                    <p className="font-display text-4xl font-black uppercase leading-none">
+                      <CountUp value={legacy.points} />
+                      <span className="ml-1 font-mono text-xs font-normal text-muted-foreground">
+                        pts
+                      </span>
+                    </p>
+                    <p className="mt-1 font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+                      {legacy.chaptersWon}/{legacy.totalChapters} frentes · {legacy.campaignWins}{" "}
+                      vitórias
+                    </p>
+                  </div>
                 </div>
                 <div className="text-right">
                   <p className="label-mono text-[9px]">Força inicial</p>
                   <p className="font-display text-3xl font-black text-primary">
-                    {legacy.initialForce}
+                    <CountUp value={legacy.initialForce} />
                   </p>
                   <p className="font-mono text-[9px] text-muted-foreground">
                     +{legacy.startSovBonus} Sov no 1v1
@@ -246,9 +352,13 @@ export function HomeScreen() {
               </div>
               <div className="mt-3 h-1.5 overflow-hidden bg-muted">
                 <div
-                  className="h-full bg-primary transition-all"
+                  className="animate-bar h-full bg-gradient-to-r from-primary/50 to-primary shadow-[0_0_12px_-2px_var(--primary)]"
                   style={{ width: `${legacy.rank.progress}%` }}
                 />
+              </div>
+              <div className="mt-1 flex justify-between font-mono text-[8px] uppercase tracking-wider text-muted-foreground">
+                <span>{legacy.rank.progress}% até o próximo posto</span>
+                <span>{legacy.rank.nextAt ? `${legacy.rank.nextAt} pts` : "máximo"}</span>
               </div>
               <p className="mt-2 text-[11px] leading-snug text-muted-foreground">
                 {legacy.rank.motto}
@@ -265,8 +375,9 @@ export function HomeScreen() {
                     <span
                       key={honor.id}
                       title={honor.detail}
-                      className="border border-primary/40 px-1.5 py-0.5 font-mono text-[9px] uppercase tracking-wider text-primary"
+                      className="flex items-center gap-1 border border-primary/40 bg-primary/5 px-1.5 py-0.5 font-mono text-[9px] uppercase tracking-wider text-primary"
                     >
+                      <Star className="h-2 w-2" fill="currentColor" />
                       {honor.label}
                     </span>
                   ))}
@@ -274,10 +385,10 @@ export function HomeScreen() {
               )}
               <Link
                 to="/multiplayer"
-                className="mt-3 flex items-center justify-between gap-2 border border-primary/50 px-3 py-2 font-mono text-[10px] uppercase tracking-[0.18em] text-primary transition hover:bg-primary/10"
+                className="group mt-3 flex items-center justify-between gap-2 border border-primary/50 px-3 py-2 font-mono text-[10px] uppercase tracking-[0.18em] text-primary transition hover:bg-primary/10"
               >
                 Levar para o 1v1
-                <ArrowRight className="h-3.5 w-3.5" />
+                <ArrowRight className="h-3.5 w-3.5 transition group-hover:translate-x-0.5" />
               </Link>
             </Panel>
 
@@ -290,15 +401,18 @@ export function HomeScreen() {
               }
             >
               <ol className="space-y-2">
-                {acts.map((act) => (
+                {acts.map((act, index) => (
                   <li key={act.act}>
                     <div className="flex items-baseline justify-between gap-2">
                       <span
                         className={cn(
-                          "truncate font-mono text-[10px] uppercase tracking-wider",
+                          "flex min-w-0 items-center gap-1.5 truncate font-mono text-[10px] uppercase tracking-wider",
                           act.current ? "text-foreground" : "text-muted-foreground",
                         )}
                       >
+                        <span className="text-[8px] text-primary/60">
+                          {String(index + 1).padStart(2, "0")}
+                        </span>
                         {act.act}
                       </span>
                       <span className="shrink-0 font-mono text-[9px] tabular-nums text-muted-foreground">
@@ -308,8 +422,12 @@ export function HomeScreen() {
                     <div className="mt-1 h-1 overflow-hidden bg-muted">
                       <div
                         className={cn(
-                          "h-full transition-all",
-                          act.done === act.total ? "bg-fact" : "bg-primary/70",
+                          "animate-bar h-full",
+                          act.done === act.total
+                            ? "bg-fact"
+                            : act.current
+                              ? "bg-gradient-to-r from-primary/50 to-primary"
+                              : "bg-primary/40",
                         )}
                         style={{ width: `${(act.done / act.total) * 100}%` }}
                       />
@@ -331,7 +449,10 @@ export function HomeScreen() {
               </ol>
             </Panel>
 
-            <Panel title="Arquivo de guerra" action={<span className="label-mono">AO VIVO</span>}>
+            <Panel
+              title="Arquivo de guerra"
+              action={<span className="label-mono animate-blink text-primary">AO VIVO</span>}
+            >
               <div className="grid grid-cols-2 gap-2">
                 <ArchiveStat label="Cartas" value={legacy.cardsOwned} />
                 <ArchiveStat label="Peças" value={legacy.gearOwned} />
@@ -378,7 +499,7 @@ export function HomeScreen() {
               action={<span className="label-mono">CAP. {currentMeta.number}</span>}
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className="font-display text-2xl font-black uppercase leading-none text-primary">
+                <h3 className="text-brass font-display text-2xl font-black uppercase leading-none">
                   {doctrine?.name ?? "Não identificado"}
                 </h3>
                 <span className="border border-border px-2 py-0.5 font-mono text-[9px] uppercase tracking-wider text-muted-foreground">
@@ -409,7 +530,7 @@ export function HomeScreen() {
                     <Link
                       key={item.to}
                       to={item.to}
-                      className="group flex items-start gap-2 border border-border/70 p-2.5 transition hover:border-primary/60 hover:bg-accent"
+                      className="group relative flex items-start gap-2 border border-border/70 p-2.5 transition hover:border-primary/60 hover:bg-accent"
                     >
                       <Icon className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
                       <span className="min-w-0">
@@ -446,25 +567,59 @@ export function HomeScreen() {
   );
 }
 
+function Radar({ className }: { className?: string }) {
+  const id = useId().replace(/:/g, "");
+  return (
+    <svg viewBox="0 0 200 200" className={className} aria-hidden>
+      <defs>
+        <linearGradient id={`${id}-sweep`} x1="0" y1="0" x2="1" y2="0">
+          <stop offset="0%" stopColor="currentColor" stopOpacity="0" />
+          <stop offset="100%" stopColor="currentColor" stopOpacity="0.6" />
+        </linearGradient>
+      </defs>
+      <circle cx="100" cy="100" r="92" fill="none" stroke="currentColor" strokeOpacity="0.35" />
+      <circle cx="100" cy="100" r="62" fill="none" stroke="currentColor" strokeOpacity="0.2" />
+      <circle cx="100" cy="100" r="32" fill="none" stroke="currentColor" strokeOpacity="0.2" />
+      <path
+        d="M100 8v184M8 100h184"
+        stroke="currentColor"
+        strokeOpacity="0.16"
+        strokeDasharray="3 6"
+      />
+      <g className="animate-radar" style={{ transformOrigin: "100px 100px" }}>
+        <path d="M100 100 L100 14 A86 86 0 0 1 174 62 Z" fill={`url(#${id}-sweep)`} />
+      </g>
+      <circle cx="146" cy="72" r="3" fill="currentColor" className="animate-blink" />
+      <circle cx="74" cy="128" r="2" fill="currentColor" opacity="0.7" />
+    </svg>
+  );
+}
+
 function HeroStat({
   label,
   value,
+  suffix,
   accent,
 }: {
   label: string;
-  value: string | number;
+  value: ReactNode;
+  suffix?: string;
   accent?: boolean;
 }) {
   return (
-    <div className="border border-border/70 bg-background/40 px-2.5 py-1.5 backdrop-blur">
+    <div className="relative border border-border/70 bg-background/40 px-2.5 py-1.5 backdrop-blur">
+      <Frame className="text-primary/30" size="h-1.5 w-1.5" />
       <p className="label-mono text-[8px]">{label}</p>
       <p
         className={cn(
-          "font-display text-lg font-bold leading-none",
+          "font-display text-lg font-bold leading-none tabular-nums",
           accent ? "text-primary" : "text-foreground",
         )}
       >
         {value}
+        {suffix && (
+          <span className="ml-1 font-mono text-[9px] text-muted-foreground">{suffix}</span>
+        )}
       </p>
     </div>
   );
@@ -487,9 +642,11 @@ function LegacyTag({ children }: { children: ReactNode }) {
 
 function ArchiveStat({ label, value }: { label: string; value: number }) {
   return (
-    <div className="border border-border/60 px-2 py-1.5">
+    <div className="relative border border-border/60 px-2 py-1.5">
       <p className="label-mono text-[8px]">{label}</p>
-      <p className="font-display text-xl font-bold leading-none">{value}</p>
+      <p className="font-display text-xl font-bold leading-none">
+        <CountUp value={value} />
+      </p>
     </div>
   );
 }
