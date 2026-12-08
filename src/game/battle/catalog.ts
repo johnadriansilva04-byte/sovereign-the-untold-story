@@ -2017,6 +2017,78 @@ function moduleRivers(): WaterBand[] {
 // avançar pela estrada É conquistar. Um conector vertical no meio do setor liga
 // as duas rotas, então há vários caminhos programados entre qualquer par de
 // pontos. Coordenadas de MUNDO, alinhadas às cabeceiras das pontes dos rios.
+
+// PRNG determinístico por semente: o serpenteio das estradas é fixo entre
+// partidas (a arena é template estático — nada de Math.random aqui).
+function roadHash(seed: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < seed.length; i += 1) {
+    h ^= seed.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return (h >>> 0) / 4294967296;
+}
+
+// SERPENTEIO: entre dois pontos de controle longos, insere um ponto médio
+// deslocado na perpendicular — a estrada de terra contorna o terreno em vez de
+// sair em linha de régua. O deslocamento é pequeno (a rua continua funcional).
+function wanderRoad(ctrl: [number, number][], seed: string): [number, number][] {
+  if (ctrl.length < 2) return ctrl;
+  const out: [number, number][] = [[...ctrl[0]!] as [number, number]];
+  for (let i = 1; i < ctrl.length; i += 1) {
+    const a = ctrl[i - 1]!;
+    const b = ctrl[i]!;
+    const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    if (len > 18) {
+      const amp = Math.min(4.5, len * 0.16);
+      const off = (roadHash(`${seed}-w${i}`) - 0.5) * 2 * amp;
+      const nx = -(b[1] - a[1]) / len;
+      const ny = (b[0] - a[0]) / len;
+      out.push([(a[0] + b[0]) / 2 + nx * off, (a[1] + b[1]) / 2 + ny * off]);
+    }
+    out.push([...b] as [number, number]);
+  }
+  return out;
+}
+
+// SUAVIZAÇÃO Catmull-Rom: a poligonal de controle vira uma curva que passa
+// EXATAMENTE pelos vértices (o vértice final de cada trecho é emitido literal,
+// preservando a costura com conector/pontes no grafo do motor). Passos de ~8
+// unidades dão ao desenho a mesma densidade que o motor amostra (ROAD_SAMPLE).
+function smoothRoad(ctrl: [number, number][], step = 8): [number, number][] {
+  if (ctrl.length < 3) return ctrl.map((p) => [...p] as [number, number]);
+  const at = (i: number) => ctrl[Math.max(0, Math.min(ctrl.length - 1, i))]!;
+  const cr = (p0: number, p1: number, p2: number, p3: number, t: number): number => {
+    const t2 = t * t;
+    const t3 = t2 * t;
+    return (
+      0.5 *
+      (2 * p1 +
+        (-p0 + p2) * t +
+        (2 * p0 - 5 * p1 + 4 * p2 - p3) * t2 +
+        (-p0 + 3 * p1 - 3 * p2 + p3) * t3)
+    );
+  };
+  const out: [number, number][] = [[...ctrl[0]!] as [number, number]];
+  for (let i = 0; i < ctrl.length - 1; i += 1) {
+    const p0 = at(i - 1);
+    const p1 = at(i);
+    const p2 = at(i + 1);
+    const p3 = at(i + 2);
+    const segLen = Math.hypot(p2[0] - p1[0], p2[1] - p1[1]);
+    const n = Math.max(1, Math.ceil(segLen / step));
+    for (let s = 1; s <= n; s += 1) {
+      if (s === n) {
+        out.push([...p2] as [number, number]);
+        break;
+      }
+      const t = s / n;
+      out.push([cr(p0[0], p1[0], p2[0], p3[0], t), cr(p0[1], p1[1], p2[1], p3[1], t)]);
+    }
+  }
+  return out;
+}
+
 function moduleRoads(territories: Territory[]): NonNullable<Arena["roads"]> {
   const roads: NonNullable<Arena["roads"]> = [];
   const MODULES = 5;
@@ -2046,6 +2118,67 @@ function moduleRoads(territories: Territory[]): NonNullable<Arena["roads"]> {
     return pts.sort((a, b) => a[0] - b[0]);
   };
 
+  const nearestOn = (
+    pts: [number, number][],
+    x: number,
+    y: number,
+  ): { d: number; p: [number, number] } => {
+    let best = Infinity;
+    let bp = pts[0]!;
+    for (const p of pts) {
+      const dd = (p[0] - x) * (p[0] - x) + (p[1] - y) * (p[1] - y);
+      if (dd < best) {
+        best = dd;
+        bp = p;
+      }
+    }
+    return { d: Math.sqrt(best), p: bp };
+  };
+
+  // RAMOS: cada território do corredor que a rota não alcança ganha um acesso
+  // próprio a partir do ponto mais próximo do traçado. O pé do ramo é uma
+  // coordenada EXATA do traçado principal — no grafo do motor os dois custos
+  // são o mesmo nó, então a tropa troca de rua sem "saltar" para a malha.
+  const addSpurs = (
+    list: Territory[],
+    roadPoints: [number, number][],
+    yLo: number,
+    yHi: number,
+    tag: string,
+    moduleIdx: number,
+  ) => {
+    // um ramo por povoado e sem acessos colados: povoados a menos de ~9
+    // unidades compartilham a mesma rua de acesso.
+    const servedPts: [number, number][] = [];
+    for (const t of list) {
+      if (t.y < yLo || t.y > yHi) continue;
+      if (servedPts.some((p) => Math.abs(p[0] - t.x) < 9 && Math.abs(p[1] - t.y) < 9)) {
+        continue;
+      }
+      const near = nearestOn(roadPoints, t.x, t.y);
+      if (near.d < 7) continue; // a estrada já passa dentro/junto do povoado
+      servedPts.push([t.x, t.y]);
+      const mx = (near.p[0] + t.x) / 2;
+      const my = (near.p[1] + t.y) / 2;
+      const dx = t.x - near.p[0];
+      const dy = t.y - near.p[1];
+      const len = Math.hypot(dx, dy) || 1;
+      const bend = (roadHash(`r${moduleIdx}${tag}${t.id}`) - 0.5) * Math.min(6, len * 0.3);
+      roads.push({
+        id: `estrada-rama-${tag}-m${moduleIdx}-${t.id}`,
+        module: moduleIdx,
+        points: smoothRoad(
+          [
+            near.p,
+            [mx + (-dy / len) * bend, my + (dx / len) * bend],
+            [t.x, t.y],
+          ],
+          7,
+        ),
+      });
+    }
+  };
+
   for (let m = 0; m < MODULES; m += 1) {
     const xL = m === 0 ? 4 : riverX(m) + BANK;
     const xR = m === MODULES - 1 ? WORLD_W - 4 : riverX(m + 1) - BANK;
@@ -2055,28 +2188,35 @@ function moduleRoads(territories: Territory[]): NonNullable<Arena["roads"]> {
     const south = inside.filter((t) => t.y >= WORLD_H * 0.45);
 
     const nInner = pickTerritories(north, WORLD_H * 0.14, WORLD_H * 0.52, mid, northY);
-    roads.push({
-      id: `estrada-norte-m${m}`,
-      module: m,
-      points: [[xL, northY], ...nInner, [xR, northY]],
-    });
+    const nRoad = smoothRoad(
+      wanderRoad([[xL, northY], ...nInner, [xR, northY]], `norte-m${m}`),
+    );
+    roads.push({ id: `estrada-norte-m${m}`, module: m, points: nRoad });
     const sInner = pickTerritories(south, WORLD_H * 0.5, WORLD_H * 0.9, mid, southY);
-    roads.push({
-      id: `estrada-sul-m${m}`,
-      module: m,
-      points: [[xL, southY], ...sInner, [xR, southY]],
-    });
+    const sRoad = smoothRoad(
+      wanderRoad([[xL, southY], ...sInner, [xR, southY]], `sul-m${m}`),
+    );
+    roads.push({ id: `estrada-sul-m${m}`, module: m, points: sRoad });
     // Conector do setor: liga a rota norte à sul — quem quer trocar de corredor
     // não precisa voltar até a ponte.
     roads.push({
       id: `estrada-vertical-m${m}`,
       module: m,
-      points: [
-        [mid, northY],
-        [mid + (m % 2 === 0 ? 6 : -6), midY],
-        [mid, southY],
-      ],
+      points: smoothRoad(
+        wanderRoad(
+          [
+            [mid, northY],
+            [mid + (m % 2 === 0 ? 6 : -6), midY],
+            [mid, southY],
+          ],
+          `vertical-m${m}`,
+        ),
+      ),
     });
+
+    // Ramos de acesso aos povoados que ficaram fora do traçado principal.
+    addSpurs(north, nRoad, WORLD_H * 0.14, WORLD_H * 0.52, "n", m);
+    addSpurs(south, sRoad, WORLD_H * 0.5, WORLD_H * 0.9, "s", m);
   }
   return roads;
 }

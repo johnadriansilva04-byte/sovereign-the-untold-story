@@ -865,6 +865,17 @@ function BattleMinimap({
       onPointerDown={handleClick}
     >
       <rect width={W} height={H} fill="oklch(0.1 0.01 80)" />
+      {/* ESTRADAS: a malha viária do módulo aparece no minimapa — é por ela que
+          a tropa marcha, então o jogador lê o avanço como quem lê um mapa. */}
+      {(state.config.arena.roads ?? []).map((road) => (
+        <polyline
+          key={road.id}
+          points={road.points.map((p) => `${sx(p[0]).toFixed(1)},${sy(p[1]).toFixed(1)}`).join(" ")}
+          fill="none"
+          stroke="oklch(0.6 0.05 85 / 0.4)"
+          strokeWidth="0.8"
+        />
+      ))}
       {state.territories.map((t) => (
         <circle
           key={t.id}
@@ -1643,7 +1654,8 @@ export function BattleArena({
         </g>
 
         {/* ESTRADAS PROGRAMADAS: percursos fixos por módulo — o caminho oficial
-          de avanço/retirada, com leito largo e faixa central batida. */}
+          de avanço/retirada. Três camadas como uma estrada de terra real: leito
+          escuro nas bordas, corpo de terra batida e centro gasto pelo tráfego. */}
         <g fill="none">
           {(arena.roads ?? []).map((road) => {
             const d = road.points
@@ -1651,8 +1663,30 @@ export function BattleArena({
               .join(" ");
             return (
               <g key={road.id}>
-                <path d={d} stroke={ground.path} strokeWidth="3.4" strokeLinecap="round" opacity="0.4" />
-                <path d={d} stroke={ground.path} strokeWidth="1.4" strokeLinecap="round" opacity="0.65" strokeDasharray="5 4" />
+                <path
+                  d={d}
+                  stroke={ground.detail}
+                  strokeWidth="4.6"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  opacity="0.22"
+                />
+                <path
+                  d={d}
+                  stroke={ground.path}
+                  strokeWidth="2.7"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  opacity="0.85"
+                />
+                <path
+                  d={d}
+                  stroke={ground.detail}
+                  strokeWidth="0.8"
+                  strokeLinecap="round"
+                  opacity="0.4"
+                  strokeDasharray="4.5 3.5"
+                />
               </g>
             );
           })}
