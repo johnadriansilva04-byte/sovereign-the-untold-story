@@ -47,6 +47,7 @@ import {
 import type {
   BattleState,
   BattleUnit,
+  BridgeSite,
   ChancellorWeaponId,
   ControlPoint,
   DeployTarget,
@@ -64,9 +65,12 @@ import type {
 type CameraMode = "macro" | "micro";
 const MACRO_ZOOM = 1;
 const MICRO_ZOOM = 2.4;
+// ENTRAR NUM MÓDULO: zoom que enquadra o setor inteiro (coluna do mapa) com um
+// respiro dos vizinhos — não o close do chanceler nem o mapa aberto.
+const MODULE_ZOOM = 3.1;
 const MICRO_RADIUS = 54;
 const MIN_ZOOM = 1.2;
-const MAX_ZOOM = 3.4;
+const MAX_ZOOM = 3.8;
 
 /** Cinco módulos do teatro, distribuídos em colunas. O rótulo fica no topo do mapa;
  *  ao tocar, a câmera desce para o centro daquele bloco. */
@@ -617,6 +621,65 @@ function WaterBandGlyph({ band }: { band: WaterBand }) {
   );
 }
 
+// CANTEIRO DE PONTE: a travessia ainda não existe — a água bloqueia tudo. O
+// contorno tracejado + cruz de medição marcam o vão; o arco de progresso enche
+// conforme o engenheiro ergue a obra. É o "baú" que o jogador procura na margem.
+function BridgeSiteGlyph({ site }: { site: BridgeSite }) {
+  const x = site.x - site.w / 2;
+  const y = site.y - site.h / 2;
+  const pct = Math.max(0, Math.min(1, site.progress / 100));
+  const r = Math.max(site.w, site.h) * 0.42;
+  const circ = 2 * Math.PI * r;
+  return (
+    <g>
+      <rect
+        x={x}
+        y={y}
+        width={site.w}
+        height={site.h}
+        fill="oklch(0.3 0.03 80 / 0.35)"
+        stroke="oklch(0.78 0.1 85)"
+        strokeWidth="0.5"
+        strokeDasharray="2.4 1.8"
+      />
+      {/* marca de medição: a futura linha do tabuleiro */}
+      <line
+        x1={site.x - site.w * 0.32}
+        y1={site.y}
+        x2={site.x + site.w * 0.32}
+        y2={site.y}
+        stroke="oklch(0.78 0.1 85 / 0.8)"
+        strokeWidth="0.4"
+        strokeDasharray="1.4 1.4"
+      />
+      {site.builderId || pct > 0 ? (
+        <circle
+          cx={site.x}
+          cy={site.y - Math.max(site.h, site.w) * 0.28}
+          r={r}
+          fill="none"
+          stroke="oklch(0.78 0.1 85 / 0.9)"
+          strokeWidth="1"
+          strokeDasharray={`${circ * pct} ${circ}`}
+          transform={`rotate(-90 ${site.x} ${site.y - Math.max(site.h, site.w) * 0.28})`}
+        />
+      ) : (
+        <text
+          x={site.x}
+          y={site.y + 1.2}
+          textAnchor="middle"
+          fontSize="3.4"
+          fontFamily="monospace"
+          letterSpacing="0.6"
+          fill="oklch(0.82 0.1 85 / 0.85)"
+        >
+          PONTE
+        </text>
+      )}
+    </g>
+  );
+}
+
 function RiverGlyph({ terrain }: { terrain: string }) {
   if (terrain !== "Travessia de rio") return null;
   const y0 = WORLD_H * 0.68;
@@ -975,7 +1038,7 @@ export function BattleArena({
     onSelectUnit(null);
     setFreeLook(true);
     setCameraMode("micro");
-    setCameraFocus({ x: g.focusX, y: g.focusY, zoom: MICRO_ZOOM });
+    setCameraFocus({ x: g.focusX, y: g.focusY, zoom: MODULE_ZOOM });
     onCameraModeChange?.("micro");
     setModuleIntro({ label: g.label, name: g.name });
   };
@@ -1046,8 +1109,10 @@ export function BattleArena({
   // Sem medida (SSR/jsdom) cai num palco padrão 16:9 — o mesmo encaixe do navegador.
   const stageW = stageSize?.w ?? 960;
   const stageH = stageSize?.h ?? 540;
-  // MICRO e MACRO são o MESMO mapa 2D, só mudam o zoom e o centro. Sem mesa 3D.
-  const arenaView: CameraView = "aerial";
+  // MICRO e MACRO são o MESMO mapa 2D; só mudam o zoom e o centro. A vista de MESA
+  // (mesa inclinada) faz a projeção casar com a tela — o campo cobre o palco de
+  // fora a fora, sem as faixas vazias da vista aérea, e as peças ganham profundidade.
+  const arenaView: CameraView = "table";
   const cam: Camera = cameraFor(
     stageW,
     stageH,
@@ -1559,6 +1624,17 @@ export function BattleArena({
           )}
         </g>
 
+        {/* CANTEIROS DE PONTE: cada travessia do rio é uma obra. O contorno
+            tracejado marca onde a ponte vai nascer; o arco enche enquanto o
+            engenheiro trabalha. Sem isto o rio parece um bloqueio sem saída. */}
+        <g pointerEvents="none">
+          {state.bridges
+            ?.filter((b) => !b.built)
+            .map((site) => (
+              <BridgeSiteGlyph key={site.id} site={site} />
+            ))}
+        </g>
+
         {/* Detalhes de solo: tufos, pedras e arbustos — identidade de território */}
         <g opacity={groundArt ? 0.55 : 1}>
           {terrainDetails(arena.terrain).map((d, i) => (
@@ -1566,30 +1642,20 @@ export function BattleArena({
           ))}
         </g>
 
-        {/* Caminhos de terra ligando os territórios: dão rotas visíveis de avanço */}
-        <g stroke={ground.path} strokeLinecap="round" fill="none">
-          {arena.routes.map((r, i) => (
-            <line
-              key={`path-bg${i}`}
-              x1={r.from[0]}
-              y1={r.from[1]}
-              x2={r.to[0]}
-              y2={r.to[1]}
-              strokeWidth="2.6"
-              opacity="0.35"
-            />
-          ))}
-          {arena.routes.map((r, i) => (
-            <line
-              key={`path-fg${i}`}
-              x1={r.from[0]}
-              y1={r.from[1]}
-              x2={r.to[0]}
-              y2={r.to[1]}
-              strokeWidth="1.1"
-              opacity="0.5"
-            />
-          ))}
+        {/* ESTRADAS PROGRAMADAS: percursos fixos por módulo — o caminho oficial
+          de avanço/retirada, com leito largo e faixa central batida. */}
+        <g fill="none">
+          {(arena.roads ?? []).map((road) => {
+            const d = road.points
+              .map((p, i) => `${i === 0 ? "M" : "L"}${p[0].toFixed(1)},${p[1].toFixed(1)}`)
+              .join(" ");
+            return (
+              <g key={road.id}>
+                <path d={d} stroke={ground.path} strokeWidth="3.4" strokeLinecap="round" opacity="0.4" />
+                <path d={d} stroke={ground.path} strokeWidth="1.4" strokeLinecap="round" opacity="0.65" strokeDasharray="5 4" />
+              </g>
+            );
+          })}
         </g>
 
         {/* Moldura do tabuleiro: a "linha de fora a fora" que fecha o mapa (como o
@@ -1822,14 +1888,6 @@ export function BattleArena({
             : { backgroundColor: ground.base }
         }
       />
-      {arenaView === "aerial" && (
-        // MESA DE PLANEJAMENTO: a vista de cima deixa faixas laterais; a malha fina e o
-        // brilho de mesa fazem delas parte do cenário, não um vazio preto.
-        <div
-          aria-hidden
-          className="pointer-events-none absolute inset-0 bg-[linear-gradient(to_right,oklch(0.72_0.02_80_/_0.07)_1px,transparent_1px),linear-gradient(to_bottom,oklch(0.72_0.02_80_/_0.07)_1px,transparent_1px)] bg-[size:56px_56px] [mask-image:radial-gradient(ellipse_at_center,black,transparent_78%)]"
-        />
-      )}
       {micro && !heroUnit && (
         <>
           {/* MICRO: recorte do mesmo mapa 2D no setor do chanceler. */}

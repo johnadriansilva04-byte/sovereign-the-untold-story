@@ -50,7 +50,9 @@ describe("IA: curva de dificuldade", () => {
     const soberano = winRateVs("soberano", games, 1000);
 
     expect(soberano).toBeLessThanOrEqual(recruta);
-  });
+    // 32 partidas completas com rios/pontes/estradas: cada uma dura ~250 s de
+    // jogo (~3 s de CPU) — passa dos 30 s padrão com folga.
+  }, 240_000);
 
   it("nenhum nível é imbatível: o azul vence em todos os degraus", () => {
     // Regressão: a dificuldade não pode virar um "botão de vitória" (economia que
@@ -60,10 +62,11 @@ describe("IA: curva de dificuldade", () => {
       expect(winRateVs(d, 20, 1000)).toBeGreaterThan(0);
     }
     // 80 partidas completas: passa dos 30 s padrão quando a suíte roda em paralelo.
-  }, 120_000);
+  }, 480_000);
 
   it("Soberano é um adversário competitivo (o azul não domina)", () => {
     const rate = winRateVs("soberano", 20, 40000);
     expect(rate).toBeLessThan(0.75);
-  });
+    // 20 partidas completas: ~70 s de CPU com a malha de estradas e as pontes.
+  }, 180_000);
 });

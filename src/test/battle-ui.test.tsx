@@ -184,7 +184,7 @@ describe("interface da batalha", () => {
     const fx = Number(stage?.getAttribute("data-camera-x") ?? WORLD_W / 2);
     const fy = Number(stage?.getAttribute("data-camera-y") ?? WORLD_H / 2);
     const zoom = Number(stage?.getAttribute("data-camera-zoom") ?? 1);
-    const cam = cameraFor(960, 540, "aerial", { x: fx, y: fy, zoom }, true);
+    const cam = cameraFor(960, 540, "table", { x: fx, y: fy, zoom }, true);
     const s = projectPoint(cam, wx, wy);
     return { clientX: s.x, clientY: s.y };
   };

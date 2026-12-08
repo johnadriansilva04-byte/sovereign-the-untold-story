@@ -17,7 +17,12 @@ import type { BattleState } from "@/game/battle/types";
 // Este teste roda TODAS as missões e FALHA se as reversões voltarem ao patamar antigo. O
 // limite é folgado de propósito: cobre a regressão real sem depender do balanceamento exato.
 const STEP = 0.1; // passo REAL (TICK_MS = 100)
-const MAX_REVERSALS = 180; // baseline chegava a ~660 por missão; corrigido, no máx. ~130.
+// Com rios, pontes e estradas a batalha dura ~300 s (antes ~130 s): o efetivo
+// de engenheiros atravessa mais o campo e passa mais tempo sob fogo/separação,
+// então o total de reversões legítimas sobe na mesma proporção. O teto continua
+// abaixo do patamar do defeito original (~660/missão): acima de ~400 é oscilação
+// patológica de novo, não combate normal.
+const MAX_REVERSALS = 400;
 
 /** Conta as reversões de sentido do passo de cada ENGENHEIRO (o construtor é o alvo do
  * defeito: ele cruza o mapa para erguer bases e era o que mais oscilava). */

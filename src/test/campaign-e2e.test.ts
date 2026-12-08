@@ -100,5 +100,5 @@ describe("E2E: campanha inteira (50 capítulos)", () => {
     // A campanha concede cartas no caminho (progressão real de arsenal).
     const owned = Object.values(profile.inventory.cards).filter((n) => n > 0).length;
     expect(owned).toBeGreaterThan(8);
-  }, 300000);
+  }, 600000);
 });

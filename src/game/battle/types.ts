@@ -362,6 +362,10 @@ export interface Arena {
   unitHp?: number;
   // rotas sugeridas (linhas de deslocamento) — usadas só para desenho e IA
   routes: { from: [number, number]; to: [number, number] }[];
+  // ESTRADAS PROGRAMADAS: percursos fixos por módulo (coluna entre rios). As
+  // unidades terrestres em marcha longa seguem a malha — a "estrada" é o caminho
+  // oficial de avanço/retirada e passa pelas áreas de conquista.
+  roads?: { id: string; module: number; points: [number, number][] }[];
   // fronteiras entre territórios vizinhos (traços no ponto médio) — a "linha de mapa"
   // que separa um território do outro. Só pares PRÓXIMOS entram aqui.
   frontiers?: { from: [number, number]; to: [number, number] }[];
@@ -600,6 +604,24 @@ export interface BattleUnit {
   // que só olhasse o deslocamento por quadro).
   stallAnchorX?: number;
   stallAnchorY?: number;
+  // ESPERA TÁTICA NA MARGEM: moveToward marcou que a unidade aguarda uma ponte na
+  // cabeceira do rio. O anti-travamento respeita a parada — não é emperramento.
+  waitingWater?: boolean;
+  // Na fila da margem: a unidade já encostou na água e SEGURA a posição (com
+  // histérese — entra a ~4.5 do rio, só retoma se afastarem >7). É o que faz a
+  // coluna esperar em linha em vez de vibrar no limite do posto de espera.
+  bankHold?: boolean;
+  // Margem de espera registrada (banda do rio + coordenada ao longo dela): o
+  // slot da fila é calculado a partir de ONDE a unidade chegou, não da posição
+  // atual — sem isso o alvo recuava junto com ela e ela nunca "chegava".
+  bankWaitBand?: number;
+  bankWaitPos?: number;
+  // ESTRADA PROGRAMADA: fila de pontos do percurso fixo que a unidade segue em
+  // marcha longa. `roadGoalX/Y` guarda o destino final da rota — mudou a ordem,
+  // a fila é recalculada. Unidade fora da estrada retoma o caminho mais próximo.
+  roadPath?: { x: number; y: number }[];
+  roadGoalX?: number;
+  roadGoalY?: number;
   // Desgaste (atrito de campanha): a unidade perde vida continuamente em campo e um
   // pouco mais enquanto se desloca. O campo é grande; mandar tropa sem plano custa
   // caro — quem cruza o mapa inteiro chega debilitado, e quem fica parado também

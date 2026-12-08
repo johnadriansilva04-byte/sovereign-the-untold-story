@@ -12,6 +12,7 @@ import {
   runToCompletion,
   stepBattle,
 } from "@/game/battle/engine";
+import { openAllBridges } from "./bridges";
 import {
   buildBattleConfig,
   defaultNation,
@@ -109,6 +110,7 @@ describe("motor de batalha", () => {
 
   it("unidades avançam para disputar objetivos e capturam pontos", () => {
     const state = createBattle(testConfig({ duration: 120 }));
+    openAllBridges(state); // isolamento: a captura não depende da obra da ponte
     // ordem sobre um ponto de controle; a força parte da base (oeste) e marcha até lá.
     const cp = state.config.arena.controlPoints.find((p) => p.id === "cp-s")!;
     deploy(state, "blue", "inf-fuzileiros", cp.x, cp.y);

@@ -22,6 +22,7 @@ import type {
   Structure,
   Territory,
 } from "@/game/battle/types";
+import { openAllBridges } from "./bridges";
 
 function testConfig(overrides: Partial<BattleConfig> = {}): BattleConfig {
   const base = buildBattleConfig({
@@ -753,6 +754,7 @@ describe("motor de batalha — cartas com efeito real", () => {
 
   it("clique numa estrutura inimiga manda a força destruí-la", () => {
     const state = createBattle(testConfig({ duration: 300 }));
+    openAllBridges(state); // a torre fica além dos rios: a força precisa das travessias
     const tower = state.structures.find((s) => s.side === "red" && s.kind === "torre")!;
     state.blue.command = 999;
     state.blue.deck.hand[0] = { cardId: "inf-antitanque", ready: true };
@@ -1026,6 +1028,7 @@ describe("motor de batalha — chanceler, prisão e escolta", () => {
 
   it("escolta: a tropa destacada orbita o chanceler sem encostar nele", () => {
     const state = createBattle(heroConfig());
+    openAllBridges(state); // o herói está além do rio: a escolta precisa da travessia
     // Liberta o chanceler azul e traz uma escolta.
     const prison = state.structures.find((s) => s.kind === "prisao")!;
     prison.hp = 1;

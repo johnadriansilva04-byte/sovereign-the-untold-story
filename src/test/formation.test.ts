@@ -11,6 +11,7 @@ import {
 } from "@/game/battle/engine";
 import { buildBattleConfig, defaultNation, missionById } from "@/game/battle/missions";
 import type { BattleState } from "@/game/battle/types";
+import { openAllBridges } from "./bridges";
 
 // FORMAÇÃO: a tropa recebia todos os destinos no MESMO pixel e a separação abria o grupo
 // num leque. Estes testes travam a correção: cada unidade ganha um posto próprio, o grupo
@@ -25,6 +26,7 @@ function stateWithGroup(): { state: BattleState; groupId: string } {
     seed: 7,
   });
   const state = createBattle({ ...cfg, duration: 300 });
+  openAllBridges(state); // isolamento: formação/marcha não depende da obra da ponte
   state.blue.command = 999;
   const res = deployBatch(state, "blue", [{ cardId: "inf-fuzileiros", count: 4 }], {
     x: 70,

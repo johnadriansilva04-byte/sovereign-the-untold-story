@@ -386,11 +386,24 @@ function recalibrateIntent(state: BattleState, side: Side, mem: AiMemory): void 
     chooseTarget(state, side, read, cfg.commander.personality, mem.weights),
   );
   const strat = aiStrategy(state, side, read, defensive, mem.weights);
+  // OBJETIVO OPERACIONAL: o ponto que decide a partida puxa o EXÉRCITO INTEIRO,
+  // não um pelotão de 6 — com os rios estrangulando a reposição, guarnecer o cp
+  // com meia dúzia de unidades perdia a luta local e a janela de 50 s caía.
+  const op = state.config.operationalTarget;
+  const opPoint = op
+    ? (state.config.arena.controlPoints.find((p) => p.id === op.controlPointId) ?? null)
+    : null;
+  const isOpPoint =
+    opPoint !== null &&
+    Math.abs(strat.point.x - opPoint.x) < 1 &&
+    Math.abs(strat.point.y - opPoint.y) < 1 &&
+    (strat.intent === "push" || strat.intent === "defend");
   if (
     strat.intent !== "hunt" &&
     strat.intent !== "extract" &&
     strat.intent !== "guard" &&
-    strat.intent !== "defend"
+    strat.intent !== "defend" &&
+    !isOpPoint
   )
     return;
   mem.lastRecalAt = state.t;
@@ -409,8 +422,8 @@ function recalibrateIntent(state: BattleState, side: Side, mem: AiMemory): void 
       (a, b) =>
         dist(a.x, a.y, strat.point.x, strat.point.y) - dist(b.x, b.y, strat.point.x, strat.point.y),
     )
-    .slice(0, 6);
-  const holdOrder = strat.intent === "defend" || strat.intent === "guard";
+    .slice(0, isOpPoint ? Number.MAX_SAFE_INTEGER : 6);
+  const holdOrder = strat.intent === "defend" || strat.intent === "guard" || isOpPoint;
   for (const u of allies) {
     u.goalX = clampToWorld({ x: strat.point.x, y: strat.point.y }).x;
     u.goalY = clampToWorld({ x: strat.point.x, y: strat.point.y }).y;
@@ -468,13 +481,22 @@ function aiEconomyTick(state: BattleState, side: Side, mem: AiMemory): void {
   // Sem NENHUMA ponte pronta, o lado fica preso na própria margem. A IA precisa
   // resolver isso com engenheiro mesmo sem a doutrina de pontes — vale para os dois
   // lados, porque a campanha também roda a IA no lado azul.
-  const needsBridge =
-    (state.config.arena.water?.length ?? 0) > 0 &&
-    !state.config.arena.water!.some((w) => w.bridges.length > 0);
-  const bridgePriority = bridgeDoctrine || needsBridge;
-  const claimedBridges = new Set(
-    cfg.units.map((u) => u.bridgeSiteId).filter((id): id is string => Boolean(id)),
+  // FAIXAS SEM TRAVESSIA: com vários rios no mapa, cada rio precisa da SUA ponte.
+  // A IA constrói a próxima travessia de cada faixa até todas estarem abertas —
+  // antes disso o exército inteiro ficava preso na margem do primeiro rio.
+  const bandsNeeding = (state.config.arena.water ?? []).filter(
+    (w) => w.bridges.length === 0,
   );
+  const bridgePriority = bridgeDoctrine || bandsNeeding.length > 0;
+  // UMA OBRA POR RIO: com vários rios em série, engenheiros suficientes abrem as
+  // travessias EM PARALELO (um canteiro por faixa). Antes era uma ponte por vez
+  // no mapa inteiro — o exército esperava meia partida na primeira margem.
+  const claimedBands = new Set<number>();
+  for (const u of cfg.units) {
+    if (!u.bridgeSiteId) continue;
+    const site = state.bridges?.find((b) => b.id === u.bridgeSiteId);
+    if (site) claimedBands.add(site.bandIndex);
+  }
   for (const u of engineers) {
     if (u.prodQueue?.length || u.prodCardId || u.bridgeSiteId) continue;
     if (u.buildTerritoryId || u.buildReservedId) continue;
@@ -483,14 +505,19 @@ function aiEconomyTick(state: BattleState, side: Side, mem: AiMemory): void {
     // mais que a ordem atual — senão o lado inteiro fica preso na margem.
     if ((u.goalX !== undefined || u.goalY !== undefined) && !bridgePriority) continue;
     if (bridgePriority && state.bridges?.length) {
-      // Uma travessia por vez: mandar todos os engenheiros ao rio os empilhava na
-      // mesma margem e a separação os fazia vibrar. O primeiro abre o caminho.
-      if (claimedBridges.size > 0) continue;
+      // Prioridade: canteiro de um rio ainda sem travessia e sem obra em curso;
+      // se todos já têm ponte, a doutrina de pontes segue abrindo as restantes.
       const site = state.bridges
-        .filter((b) => !b.built)
+        .filter(
+          (b) =>
+            !b.built &&
+            !claimedBands.has(b.bandIndex) &&
+            (bandsNeeding.length === 0 ||
+              bandsNeeding.some((w) => w === state.config.arena.water![b.bandIndex])),
+        )
         .sort((a, b) => dist(u.x, u.y, a.x, a.y) - dist(u.x, u.y, b.x, b.y))[0];
       if (site && setBridgeMission(state, side, { unitId: u.id }, site.id) > 0) {
-        claimedBridges.add(site.id);
+        claimedBands.add(site.bandIndex);
         pushAiLog(state, side, "Engenheiro designado para erguer a ponte de assalto.");
         continue;
       }
@@ -1603,6 +1630,23 @@ function placement(
       case "extract":
       case "defend":
         return clampToWorld({ x: strategy.point.x, y: strategy.point.y });
+      case "push": {
+        // OBJETIVO OPERACIONAL: o "push" genérico segue o targeting normal, mas o
+        // do ponto decisivo da missão TEM que ir ao ponto — sem isso a IA escolhia
+        // a estrutura inimiga mais próxima do cp e marchava para longe dele,
+        // perdendo a corrida do objetivo por atacar um alvo irrelevante.
+        const op = state.config.operationalTarget;
+        const opPoint = op
+          ? state.config.arena.controlPoints.find((p) => p.id === op.controlPointId)
+          : null;
+        if (
+          opPoint &&
+          Math.abs(strategy.point.x - opPoint.x) < 1 &&
+          Math.abs(strategy.point.y - opPoint.y) < 1
+        )
+          return clampToWorld({ x: strategy.point.x, y: strategy.point.y });
+        break;
+      }
       // EXPANDIR: quem conquista território é o ENGENHEIRO (a carta de construção).
       // Tropas de combate seguem a ofensiva normal — desviá-las para um círculo neutro
       // diluía o ataque e deixava a base exposta (quebrava a curva de dificuldade).

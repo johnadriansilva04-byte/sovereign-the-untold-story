@@ -248,7 +248,13 @@ export function createBattle(config: BattleConfig): BattleState {
   // INTRANSITÁVEL. O retângulo só volta para `water[].bridges` quando a obra
   // termina — até lá a água bloqueia qualquer cruzamento terrestre.
   const bridgeSites: BridgeSite[] = [];
+  // MISSÕES OPERACIONAIS SÃO DE DEFESA: o objetivo é SEGURAR um ponto, não
+  // manobrar entre módulos. Com os rios fechados, o invasor cruzava uma ponte
+  // enquanto o defensor precisava de três — a janela de 45 s caía antes da
+  // resposta chegar. Nessas missões as pontes já vêm transitáveis.
+  const operationalMission = config.operationalTarget !== undefined;
   arena.water?.forEach((w, bandIndex) => {
+    if (operationalMission) return;
     w.bridges.forEach((b, bridgeIndex) => {
       bridgeSites.push({
         id: `br${bandIndex}-${bridgeIndex}`,
@@ -1045,6 +1051,20 @@ export function cloneArena(arena: Arena): Arena {
     structures: arena.structures.map((s) => ({ ...s })),
     obstacles: arena.obstacles.map((o) => ({ ...o })),
     routes: arena.routes.map((r) => ({ ...r })),
+    // FAIXAS D'ÁGUA e ESTRADAS precisam de cópia PROFUNDA: o motor move os
+    // retângulos de `water[].bridges` para `state.bridges` e esvazia a lista —
+    // sem clonar, a segunda batalha criada do mesmo config herdava os rios já
+    // "consumidos" (sem canteiros) e divergia do lockstep do PvP.
+    water: (arena.water ?? []).map((w) => ({
+      ...w,
+      from: [...w.from] as [number, number],
+      to: [...w.to] as [number, number],
+      bridges: w.bridges.map((b) => ({ ...b })),
+    })),
+    roads: (arena.roads ?? []).map((r) => ({
+      ...r,
+      points: r.points.map((p) => [...p] as [number, number]),
+    })),
     frontiers: (arena.frontiers ?? []).map((f) => ({ ...f })),
     deployZone: { blue: { ...arena.deployZone.blue }, red: { ...arena.deployZone.red } },
   };
@@ -3075,6 +3095,19 @@ function updateUnit(state: BattleState, u: BattleUnit, dt: number): void {
         const approach = Math.atan2(target.y - u.y, target.x - u.x) + sign * 0.85;
         tx = target.x - Math.cos(approach) * stopDist;
         ty = target.y - Math.sin(approach) * stopDist;
+      } else if (
+        u.domain === "terra" &&
+        !u.hero &&
+        !u.builder &&
+        !u.engaged &&
+        distToTarget > ROAD_MIN_DIST
+      ) {
+        // Aproximação tática longa também corre pela estrada programada.
+        const wp = roadWaypoint(state, u, target.x, target.y);
+        if (wp) {
+          tx = wp.x;
+          ty = wp.y;
+        }
       }
       moveToward(state, u, tx, ty, dt, slow);
     }
@@ -3095,7 +3128,26 @@ function updateUnit(state: BattleState, u: BattleUnit, dt: number): void {
   const goal = objectiveFor(state, u);
   if (goal) {
     u.aim = Math.atan2(goal.y - u.y, goal.x - u.x);
-    moveToward(state, u, goal.x, goal.y, dt, slow);
+    // ESTRADA PROGRAMADA: marcha longa terrestre entra na malha viária — o
+    // percurso é escolhido pelo DESTINO da ordem e a tropa executa o caminho
+    // fixo (conquista no trajeto, espera de ponte, saída para o alvo).
+    let stepX = goal.x;
+    let stepY = goal.y;
+    if (
+      u.domain === "terra" &&
+      !u.hero &&
+      !u.builder &&
+      !u.engaged &&
+      !u.crewTargetId &&
+      dist(u.x, u.y, goal.x, goal.y) > ROAD_MIN_DIST
+    ) {
+      const wp = roadWaypoint(state, u, goal.x, goal.y);
+      if (wp) {
+        stepX = wp.x;
+        stepY = wp.y;
+      }
+    }
+    moveToward(state, u, stepX, stepY, dt, slow);
     // Ao chegar no destino da ordem, a força assume posição defensiva no local.
     if (u.goalX !== undefined && dist(u.x, u.y, u.goalX, u.goalY ?? 0) <= GOAL_ARRIVAL) {
       delete u.goalX;
@@ -3121,6 +3173,11 @@ function updateStall(state: BattleState, u: BattleUnit, moved: number, dt: numbe
   const working =
     u.builder &&
     (u.buildTerritoryId !== undefined ||
+      // PONTE EM OBRA e FÁBRIA RODANDO também são trabalho parado: o engenheiro
+      // fica no posto até a conclusão — não é travamento.
+      u.bridgeSiteId !== undefined ||
+      u.prodCardId !== undefined ||
+      (u.prodQueue?.length ?? 0) > 0 ||
       state.structures.some(
         (st) =>
           st.alive &&
@@ -3130,7 +3187,15 @@ function updateStall(state: BattleState, u: BattleUnit, moved: number, dt: numbe
           dist(st.x, st.y, u.x, u.y) <= u.range + st.radius,
       ));
   const stationaryOk =
-    u.order === "manter" || u.engaged || u.jammed > 0 || u.surrendered || working;
+    u.order === "manter" ||
+    u.engaged ||
+    u.jammed > 0 ||
+    u.surrendered ||
+    working ||
+    // ESPERA NA MARGEM: ordenada para o outro lado de um rio sem ponte pronta, a
+    // tropa para na cabeceira e aguarda a travessia — não é travamento, é espera
+    // tática. A bandeira é marcada pelo próprio moveToward.
+    u.waitingWater === true;
   if (stationaryOk) {
     u.stall = 0;
     delete u.stallAnchorX;
@@ -4791,7 +4856,8 @@ function applySeparation(state: BattleState): void {
   // ele já está na posição de tiro e não deve ser arrastado para fora do alcance. Quem
   // marcha cede mais e contorna. Sem isto, duas tropas em fogo trocavam empurrões e
   // ficavam "girando coladas".
-  const immovable = (u: BattleUnit) => (u.order === "manter" || u.engaged) && !u.hero;
+  const immovable = (u: BattleUnit) =>
+    (u.order === "manter" || u.engaged || u.bankHold === true) && !u.hero;
   // Passadas de relaxamento: uma única correção deixa pares muito sobrepostos ainda
   // colados por vários quadros. A grade espacial abaixo mantém cada passada quase
   // linear, então iterar é barato mesmo com o exército cheio.
@@ -4868,21 +4934,46 @@ function separatePair(
   const overlap = (minDist - d) * SEPARATION_PUSH;
   const aPinned = immovable(a);
   const bPinned = immovable(b);
+  // ENGENHEIRO DE PONTE NA MARGEM: quem tem canteiro e está à espera na barranca
+  // não cede NADA — a fila se abre em volta dele, na ida e na obra. Sem isso a
+  // multidão o expulsava do posto num ciclo de oscilar/soltar (centenas de
+  // reversões por partida). São poucas unidades por lado, então o "muro
+  // impenetrável" não se forma.
+  // ENGENHEIRO TRABALHANDO NÃO CEDES: quem está na margem com canteiro, produzindo
+  // num território ou erguendo uma base é mão-de-obra PARADA — a fila e a coluna
+  // passam em volta. Sem isso a tropa em marcha (agora pela estrada, que passa
+  // encostada nos territórios) empurrava o operário para lá e para cá o turno
+  // inteiro: centenas de reversões por partida. São poucas unidades por lado.
+  const working = (u: BattleUnit) =>
+    (u.bridgeSiteId !== undefined && u.waitingWater === true) ||
+    (u.builder && u.bankHold === true) ||
+    u.prodTerritoryId !== undefined ||
+    u.prodCardId !== undefined ||
+    u.buildTerritoryId !== undefined ||
+    u.buildReservedId !== undefined;
+  const aPosted = working(a);
+  const bPosted = working(b);
   // Quem SEGURA posição cede menos, mas NÃO é parede: com cessão zero, um punhado de
   // aliados em "manter" formava um muro impenetrável e quem marchava atrás congelava.
   const PIN_YIELD = 0.35;
-  const aShare =
-    aPinned && !bPinned
-      ? overlap * PIN_YIELD
-      : bPinned && !aPinned
-        ? overlap * (1 - PIN_YIELD)
-        : overlap / 2;
-  const bShare =
-    bPinned && !aPinned
-      ? overlap * PIN_YIELD
+  const aShare = aPosted
+    ? 0
+    : bPosted && !aPinned
+      ? overlap
       : aPinned && !bPinned
-        ? overlap * (1 - PIN_YIELD)
-        : overlap / 2;
+        ? overlap * PIN_YIELD
+        : bPinned && !aPinned
+          ? overlap * (1 - PIN_YIELD)
+          : overlap / 2;
+  const bShare = bPosted
+    ? 0
+    : aPosted && !bPinned
+      ? overlap
+      : bPinned && !aPinned
+        ? overlap * PIN_YIELD
+        : aPinned && !bPinned
+          ? overlap * (1 - PIN_YIELD)
+          : overlap / 2;
   pushRespectingAim(a, -ux * aShare, -uy * aShare, aPinned, arena);
   pushRespectingAim(b, ux * bShare, uy * bShare, bPinned, arena);
 }
@@ -5491,11 +5582,39 @@ function distToSegment(
 
 /** Água intransponível: fora das pontes, nenhuma tropa terrestre entra. */
 function inWater(arena: Arena, x: number, y: number): boolean {
-  for (const w of arena.water ?? []) {
-    if (distToSegment(x, y, w.from, w.to) > w.width / 2) continue;
-    if (!w.bridges.some((b) => pointInRect(x, y, b))) return true;
-  }
+  for (const w of arena.water ?? []) if (bandBlocks(w, x, y)) return true;
   return false;
+}
+
+/** O ponto está dentro da lâmina d'água da faixa E fora de qualquer tabuleiro. */
+function bandBlocks(
+  w: { from: [number, number]; to: [number, number]; width: number; bridges: { x: number; y: number; w: number; h: number }[] },
+  x: number,
+  y: number,
+): boolean {
+  if (distToSegment(x, y, w.from, w.to) > w.width / 2) return false;
+  return !w.bridges.some((b) => pointInRect(x, y, b));
+}
+
+/** Distância mínima entre dois segmentos (0 quando se cruzam). */
+function segDist(
+  ax: number, ay: number, bx: number, by: number,
+  cx: number, cy: number, dx: number, dy: number,
+): number {
+  const rx = bx - ax, ry = by - ay;
+  const sx = dx - cx, sy = dy - cy;
+  const den = rx * sy - ry * sx;
+  if (Math.abs(den) > 1e-9) {
+    const t = ((cx - ax) * sy - (cy - ay) * sx) / den;
+    const u = ((cx - ax) * ry - (cy - ay) * rx) / den;
+    if (t >= 0 && t <= 1 && u >= 0 && u <= 1) return 0;
+  }
+  return Math.min(
+    distToSegment(ax, ay, [cx, cy], [dx, dy]),
+    distToSegment(bx, by, [cx, cy], [dx, dy]),
+    distToSegment(cx, cy, [ax, ay], [bx, by]),
+    distToSegment(dx, dy, [ax, ay], [bx, by]),
+  );
 }
 
 /** Ponto de terra firme mais próximo: nenhuma tropa terrestre nasce dentro do rio.
@@ -5516,9 +5635,21 @@ function nearestLand(arena: Arena, x: number, y: number): { x: number; y: number
 /** A linha reta até o destino corta água fora de uma ponte? Serve para a tropa
  *  esperar na margem em vez de insistir contra o rio quando não há travessia. */
 function pathHitsWater(arena: Arena, ux: number, uy: number, tx: number, ty: number): boolean {
-  for (let i = 1; i <= 8; i++) {
-    const t = i / 8;
-    if (inWater(arena, ux + (tx - ux) * t, uy + (ty - uy) * t)) return true;
+  // A amostragem antiga (8 pontos fixos) PULAVA rios estreitos em percursos
+  // longos: a tropa atravessava a faixa de água entre duas amostras, o teste
+  // dizia "não há água" e ela congelava contra a margem para sempre. Agora a
+  // distância segmento-a-segmento decide QUAIS rios o caminho pode tocar e só
+  // esses recebem amostragem fina o bastante para não escapar da lâmina.
+  for (const w of arena.water ?? []) {
+    if (segDist(ux, uy, tx, ty, w.from[0], w.from[1], w.to[0], w.to[1]) > w.width / 2) {
+      continue;
+    }
+    const len = Math.hypot(tx - ux, ty - uy);
+    const steps = Math.max(4, Math.ceil(len / Math.max(1, w.width / 2)));
+    for (let i = 1; i <= steps; i++) {
+      const t = i / steps;
+      if (bandBlocks(w, ux + (tx - ux) * t, uy + (ty - uy) * t)) return true;
+    }
   }
   return false;
 }
@@ -5567,6 +5698,12 @@ function crossingBridge(
   vertical: boolean;
   bridge: { x: number; y: number; w: number; h: number };
 } | null {
+  // O bloqueio é o rio MAIS PRÓXIMO do caminho, não o primeiro da lista: com
+  // vários rios em série (os módulos), a tropa precisa cruzar um de cada vez.
+  // Antes a função devolvia a ponte de qualquer faixa cruzada — a unidade
+  // recebia o enlace de um rio distante e marchava em linha reta contra a água
+  // do primeiro rio, presa na margem para sempre.
+  let blocker: { band: WaterBand; vertical: boolean; d: number } | null = null;
   for (const w of arena.water ?? []) {
     const vertical = Math.abs(w.to[1] - w.from[1]) >= Math.abs(w.to[0] - w.from[0]);
     let crosses = false;
@@ -5582,23 +5719,396 @@ function crossingBridge(
       crosses = (uy - cy) * (ty - cy) < 0 && ux >= lo && ux <= hi && tx >= lo && tx <= hi;
     }
     if (!crosses) continue;
-    let best: {
-      x: number;
-      y: number;
-      band: WaterBand;
-      vertical: boolean;
-      bridge: { x: number; y: number; w: number; h: number };
-      score: number;
-    } | null = null;
-    for (const b of w.bridges) {
-      const bx = b.x + b.w / 2;
-      const by = b.y + b.h / 2;
-      const score = dist(ux, uy, bx, by) + dist(bx, by, tx, ty);
-      if (!best || score < best.score) best = { x: bx, y: by, band: w, vertical, bridge: b, score };
-    }
-    if (best) return best;
+    const d = distToSegment(ux, uy, w.from, w.to);
+    if (!blocker || d < blocker.d) blocker = { band: w, vertical, d };
   }
+  if (!blocker) return null;
+  const w = blocker.band;
+  let best: {
+    x: number;
+    y: number;
+    band: WaterBand;
+    vertical: boolean;
+    bridge: { x: number; y: number; w: number; h: number };
+    score: number;
+  } | null = null;
+  for (const b of w.bridges) {
+    const bx = b.x + b.w / 2;
+    const by = b.y + b.h / 2;
+    const score = dist(ux, uy, bx, by) + dist(bx, by, tx, ty);
+    if (!best || score < best.score)
+      best = { x: bx, y: by, band: w, vertical: blocker.vertical, bridge: b, score };
+  }
+  return best;
+}
+
+/** Slot determinístico da unidade ao longo da margem (-12..+12): espalha a
+ *  fila de espera sem sorteio — o mesmo soldado sempre ocupa o mesmo posto. */
+function bankSlot(id: string): number {
+  let h = 0;
+  for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) >>> 0;
+  return (h % 25) - 12;
+}
+
+/** Ponto de espera na PRÓPRIA margem, alinhado a UM canteiro do rio que bloqueia
+ *  o caminho. A tropa marcha até a cabeceira em vez de congelar na posição atual —
+ *  é o "posto de pedágio" da travessia. Devolve null quando nenhum rio cruzado
+ *  tem canteiro (espera no lugar). */
+function bridgeWaitPoint(
+  state: BattleState,
+  u: BattleUnit,
+  tx: number,
+  ty: number,
+): { x: number; y: number; vertical: boolean; ownSite: boolean } | null {
+  const arena = state.config.arena;
+  const bands = arena.water ?? [];
+  let best: {
+    x: number;
+    y: number;
+    score: number;
+    vertical: boolean;
+    bandIndex: number;
+    ownSite: boolean;
+  } | null = null;
+  for (const [bandIndex, w] of bands.entries()) {
+    const vertical = Math.abs(w.to[1] - w.from[1]) >= Math.abs(w.to[0] - w.from[0]);
+    const cx = (w.from[0] + w.to[0]) / 2;
+    const cy = (w.from[1] + w.to[1]) / 2;
+    const half = w.width / 2;
+    const lo = vertical
+      ? Math.min(w.from[1], w.to[1]) - half
+      : Math.min(w.from[0], w.to[0]) - half;
+    const hi = vertical
+      ? Math.max(w.from[1], w.to[1]) + half
+      : Math.max(w.from[0], w.to[0]) + half;
+    // BLOQUEIO REAL: o alvo está do outro lado da linha do rio dentro do trecho
+    // dele (travessia de verdade) OU o próprio alvo cai dentro da lâmina d'água
+    // (ex.: direção de marcha do chanceler apontando para o rio). Um simples
+    // "roçar" na margem não justifica o desvio para a ponte.
+    const crosses = vertical
+      ? (u.x - cx) * (tx - cx) < 0 && u.y >= lo && u.y <= hi && ty >= lo && ty <= hi
+      : (u.y - cy) * (ty - cy) < 0 && u.x >= lo && u.x <= hi && tx >= lo && tx <= hi;
+    const targetInWater =
+      distToSegment(tx, ty, w.from, w.to) <= half &&
+      !w.bridges.some((b) => pointInRect(tx, ty, b));
+    if (!crosses && !targetInWater) continue;
+    // Lado da unidade em relação à linha do rio: a espera fica na margem DELE.
+    const side = vertical ? Math.sign(u.x - cx) || 1 : Math.sign(u.y - cy) || 1;
+    // PONTO DE ESPERA = a PROJEÇÃO da unidade na margem, na altura em que ela
+    // chegou ao rio. Cada soldado segura o próprio trecho da barranca — a fila
+    // se forma ao longo do rio inteiro em vez de empilhar em duas cabeceiras, o
+    // que eliminava o vai-e-vem da separação. Exceção: o engenheiro com canteiro
+    // vai ao posto EXATO da obra (o alcance de construção é curto).
+    const ownSite = u.bridgeSiteId
+      ? (state.bridges ?? []).find(
+          (b) => !b.built && b.id === u.bridgeSiteId && b.bandIndex === bandIndex,
+        )
+      : undefined;
+    let wx: number;
+    let wy: number;
+    if (ownSite) {
+      wx = vertical ? cx + side * (half + 2.5) : ownSite.x;
+      wy = vertical ? ownSite.y : cy + side * (half + 2.5);
+    } else {
+      // DISPERSÃO DO POSTO: quem chega pela mesma estrada (a rota norte passa
+      // exatamente na altura da ponte) convergiria todo para o MESMO ponto da
+      // margem e se atropelaria — a fila de espera virava um apinhamento que
+      // empurrava o engenheiro para fora do posto de obra. Cada unidade recebe
+      // um slot determinístico ao longo do trecho perto da cabeceira: a fila
+      // se forma na vertical, como uma verdadeira fila de pedágio.
+      // A BASE é a posição em que a unidade CHEGOU à margem (bankWaitY), não a
+      // posição atual: com u.y o alvo recuava junto com ela e a tropa nunca
+      // "chegava" — marchava na direção da margem indefinidamente.
+      const base =
+        u.bankWaitBand === bandIndex && u.bankWaitPos !== undefined
+          ? u.bankWaitPos
+          : vertical
+            ? u.y
+            : u.x;
+      const slot = bankSlot(u.id);
+      let along = Math.min(hi - 4, Math.max(lo + 4, base + slot));
+      // ENGENHEIRO SEM TAREFA DE OBRA: a espera dele é na CABECEIRA da ponte —
+      // ele é a vanguarda da travessia e precisa chegar alinhado ao vão. Na
+      // projeção comum ele ficava rebatendo na barranca a 40 unidades da
+      // cabeceira, sem nunca entrar no tabuleiro (centenas de reversões).
+      if (u.builder && !ownSite) {
+        const ref = vertical ? u.y : u.x;
+        const heads: number[] = [];
+        for (const b of w.bridges)
+          heads.push(vertical ? b.y + b.h / 2 : b.x + b.w / 2);
+        for (const s of state.bridges ?? [])
+          if (s.bandIndex === bandIndex)
+            heads.push(vertical ? s.y : s.x);
+        if (heads.length > 0) {
+          along = heads.reduce((a, b) =>
+            Math.abs(a - ref) < Math.abs(b - ref) ? a : b,
+          );
+          along = Math.min(hi - 4, Math.max(lo + 4, along));
+        }
+      }
+      // Os slots não podem invadir o posto do engenheiro: canteiro aberto na
+      // mesma faixa reserva uma clareira em volta da coordenada da obra.
+      for (const s of state.bridges ?? []) {
+        if (s.built || s.bandIndex !== bandIndex) continue;
+        const siteCoord = vertical ? s.y : s.x;
+        if (Math.abs(along - siteCoord) < 5) {
+          along = siteCoord + (along >= siteCoord ? 5 : -5);
+          along = Math.min(hi - 4, Math.max(lo + 4, along));
+        }
+      }
+      if (vertical) {
+        wx = cx + side * (half + 2.5);
+        wy = along;
+      } else {
+        wx = along;
+        wy = cy + side * (half + 2.5);
+      }
+    }
+    const score = dist(u.x, u.y, wx, wy);
+    if (!best || score < best.score)
+      best = { x: wx, y: wy, score, vertical, bandIndex, ownSite: Boolean(ownSite) };
+  }
+  if (best) {
+    // Registra a margem de chegada para o slot ficar estável enquanto a unidade
+    // espera; troca de rio zera a referência. bankWaitPos é a coordenada AO
+    // LONGO da margem (y em rio vertical, x em horizontal).
+    if (u.bankWaitBand !== best.bandIndex) {
+      u.bankWaitBand = best.bandIndex;
+      u.bankWaitPos = best.vertical ? u.y : u.x;
+    }
+    return {
+      x: best.x,
+      y: best.y,
+      vertical: best.vertical,
+      ownSite: best.ownSite,
+    };
+  }
+  delete u.bankWaitBand;
+  delete u.bankWaitPos;
   return null;
+}
+
+// ---------------------------------------------------------------------------
+// ESTRADAS PROGRAMADAS: malha de caminhos fixos por módulo. Cada ordem de
+// marcha longa escolhe o percurso conforme o DESTINO — a tropa entra na estrada
+// mais próxima, segue os pontos programados (que passam pelas áreas de
+// conquista) e sai dela rumo ao alvo. As cabeceiras das pontes costuram um
+// módulo ao outro: sem ponte pronta a tropa espera na margem (waitingWater) e
+// retoma o percurso quando a travessia abre.
+// ---------------------------------------------------------------------------
+
+interface RoadNode {
+  x: number;
+  y: number;
+  adj: { to: number; w: number }[];
+}
+
+const ROAD_SAMPLE = 6; // espaçamento dos pontos amostrados em cada estrada
+const ROAD_JOIN = 3.4; // distância para consumir o próximo ponto do percurso
+const ROAD_MAX_LEAD = 48; // afastamento máximo do ponto esperado antes de replanejar
+const ROAD_MIN_DIST = 22; // abaixo disso a marcha é tática: linha reta, sem estrada
+
+const roadGraphs = new WeakMap<BattleState, RoadNode[]>();
+
+function roadGraph(state: BattleState): RoadNode[] {
+  const cached = roadGraphs.get(state);
+  if (cached) return cached;
+  const nodes: RoadNode[] = [];
+  const index = new Map<string, number>();
+  const nodeAt = (x: number, y: number): number => {
+    const key = `${x.toFixed(2)},${y.toFixed(2)}`;
+    const hit = index.get(key);
+    if (hit !== undefined) return hit;
+    const id = nodes.length;
+    nodes.push({ x, y, adj: [] });
+    index.set(key, id);
+    return id;
+  };
+  const link = (a: number, b: number) => {
+    if (a === b) return;
+    const w = dist(nodes[a]!.x, nodes[a]!.y, nodes[b]!.x, nodes[b]!.y);
+    if (w < 0.05) return;
+    nodes[a]!.adj.push({ to: b, w });
+    nodes[b]!.adj.push({ to: a, w });
+  };
+
+  // Amostra cada estrada em pontos a cada ~ROAD_SAMPLE e liga vizinhos. Os
+  // vértices originais são emitidos exatamente, então o conector que termina
+  // numa coordenada da rota norte/sul COSTURA os dois caminhos no grafo.
+  for (const road of state.config.arena.roads ?? []) {
+    let prev: number | null = null;
+    for (let i = 0; i < road.points.length - 1; i++) {
+      const [ax, ay] = road.points[i]!;
+      const [bx, by] = road.points[i + 1]!;
+      const len = dist(ax, ay, bx, by);
+      const n = Math.max(1, Math.ceil(len / ROAD_SAMPLE));
+      for (let s = prev === null ? 0 : 1; s <= n; s++) {
+        const t = s / n;
+        const id = nodeAt(ax + (bx - ax) * t, ay + (by - ay) * t);
+        if (prev !== null) link(prev, id);
+        prev = id;
+      }
+    }
+  }
+
+  // PONTES como arestas do grafo: cada travessia (canteiro ou tabuleiro pronto)
+  // liga a cabeceira de uma margem à da outra. O nó já existe porque as estradas
+  // nascem exatamente nas cabeceiras; se a arena não tem estradas, não há o que
+  // costurar e a unidade cai no comportamento direto.
+  const headPairs = new Set<string>();
+  const bridgeEdge = (cx: number, cy: number, vertical: boolean, half: number) => {
+    const off = half + 2.5;
+    const h1 = vertical ? { x: cx - off, y: cy } : { x: cx, y: cy - off };
+    const h2 = vertical ? { x: cx + off, y: cy } : { x: cx, y: cy + off };
+    let bestA = -1;
+    let bestB = -1;
+    let dA = 6;
+    let dB = 6;
+    for (let i = 0; i < nodes.length; i++) {
+      const nd = nodes[i]!;
+      const da = dist(nd.x, nd.y, h1.x, h1.y);
+      if (da < dA) {
+        dA = da;
+        bestA = i;
+      }
+      const db = dist(nd.x, nd.y, h2.x, h2.y);
+      if (db < dB) {
+        dB = db;
+        bestB = i;
+      }
+    }
+    if (bestA < 0 || bestB < 0 || bestA === bestB) return;
+    const key = `${Math.min(bestA, bestB)}-${Math.max(bestA, bestB)}`;
+    if (headPairs.has(key)) return;
+    headPairs.add(key);
+    link(bestA, bestB);
+  };
+  const arena = state.config.arena;
+  (arena.water ?? []).forEach((w, bandIndex) => {
+    const vertical = Math.abs(w.to[1] - w.from[1]) >= Math.abs(w.to[0] - w.from[0]);
+    const cx = (w.from[0] + w.to[0]) / 2;
+    const cy = (w.from[1] + w.to[1]) / 2;
+    const rects: { x: number; y: number; w: number; h: number }[] = [...w.bridges];
+    for (const site of state.bridges ?? []) {
+      if (site.bandIndex === bandIndex && !site.built) {
+        rects.push({ x: site.x - site.w / 2, y: site.y - site.h / 2, w: site.w, h: site.h });
+      }
+    }
+    for (const b of rects) {
+      bridgeEdge(cx, (b.y + b.h / 2), vertical, w.width / 2);
+    }
+  });
+
+  roadGraphs.set(state, nodes);
+  return nodes;
+}
+
+/** Menor caminho na malha viária entre a posição da unidade e o alvo. Devolve a
+ *  fila de pontos (já com o alvo exato no fim) ou null quando não há estrada. */
+function roadRoute(
+  state: BattleState,
+  ux: number,
+  uy: number,
+  tx: number,
+  ty: number,
+): { x: number; y: number }[] | null {
+  const g = roadGraph(state);
+  if (g.length < 2) return null;
+  const nearest = (x: number, y: number): number => {
+    let bi = 0;
+    let bd = Infinity;
+    for (let i = 0; i < g.length; i++) {
+      const d = dist(g[i]!.x, g[i]!.y, x, y);
+      if (d < bd) {
+        bd = d;
+        bi = i;
+      }
+    }
+    return bi;
+  };
+  const s = nearest(ux, uy);
+  const t = nearest(tx, ty);
+  if (s === t) return [{ x: tx, y: ty }];
+  // Dijkstra O(n²): o grafo tem ~centenas de nós e a rota só é calculada quando
+  // a ordem muda — custo irrisório perto do tick de movimento.
+  const n = g.length;
+  const cost = new Float64Array(n).fill(Infinity);
+  const prev = new Int32Array(n).fill(-1);
+  const done = new Uint8Array(n);
+  cost[s] = 0;
+  for (;;) {
+    let v = -1;
+    let bd = Infinity;
+    for (let i = 0; i < n; i++) {
+      if (!done[i] && cost[i]! < bd) {
+        bd = cost[i]!;
+        v = i;
+      }
+    }
+    if (v < 0 || v === t) break;
+    done[v] = 1;
+    for (const e of g[v]!.adj) {
+      const nd = cost[v]! + e.w;
+      if (nd < cost[e.to]!) {
+        cost[e.to] = nd;
+        prev[e.to] = v;
+      }
+    }
+  }
+  if (!Number.isFinite(cost[t]!)) return null;
+  const rev: number[] = [t];
+  while (prev[rev[rev.length - 1]!] !== -1) rev.push(prev[rev[rev.length - 1]!]!);
+  rev.reverse();
+  const pts = rev.map((i) => ({ x: g[i]!.x, y: g[i]!.y }));
+  // O alvo exato fecha o percurso: a tropa sai da estrada na última hora.
+  pts.push({ x: tx, y: ty });
+  // Desenrola pontos quase colineares para a fila não inchar.
+  const out: { x: number; y: number }[] = [];
+  for (let i = 0; i < pts.length; i++) {
+    const p = pts[i]!;
+    const last = out[out.length - 1];
+    if (last && dist(last.x, last.y, p.x, p.y) < 2.5) continue;
+    out.push(p);
+  }
+  return out;
+}
+
+/** Próximo ponto do percurso programado da unidade. Recalcula quando a ordem
+ *  muda (roadGoal), quando a fila acaba ou quando a unidade é arrastada para
+ *  longe do traçado (combate, separação). Devolve null sem malha viária. */
+function roadWaypoint(
+  state: BattleState,
+  u: BattleUnit,
+  tx: number,
+  ty: number,
+): { x: number; y: number } | null {
+  if (u.roadGoalX !== tx || u.roadGoalY !== ty || !u.roadPath?.length) {
+    const path = roadRoute(state, u.x, u.y, tx, ty);
+    if (!path) {
+      delete u.roadPath;
+      delete u.roadGoalX;
+      delete u.roadGoalY;
+      return null;
+    }
+    u.roadPath = path;
+    u.roadGoalX = tx;
+    u.roadGoalY = ty;
+  }
+  // Consome os pontos já alcançados — sempre deixa o último (o alvo).
+  while (
+    u.roadPath!.length > 1 &&
+    dist(u.x, u.y, u.roadPath![0]!.x, u.roadPath![0]!.y) < ROAD_JOIN
+  ) {
+    u.roadPath!.shift();
+  }
+  const wp = u.roadPath![0];
+  if (!wp) return null;
+  // Arrastada para longe do ponto esperado: recalcula a entrada na malha.
+  if (dist(u.x, u.y, wp.x, wp.y) > ROAD_MAX_LEAD) {
+    const path = roadRoute(state, u.x, u.y, tx, ty);
+    if (path) u.roadPath = path;
+  }
+  return u.roadPath?.[0] ?? null;
 }
 
 // Velocidade do passo COM inércia: a unidade acelera ao partir e freia ao chegar,
@@ -5630,9 +6140,55 @@ function moveToward(
   let goalY = ty;
   if (u.domain === "terra") {
     const cross = crossingBridge(state.config.arena, u.x, u.y, tx, ty);
-    // Sem ponte pronta, a margem é o fim da linha: esperar ali evita a unidade
-    // "tremer" contra a água e mantém a coluna pronta para atravessar depois.
-    if (!cross && pathHitsWater(state.config.arena, u.x, u.y, tx, ty)) return;
+    // UNIDADE JÁ SOBRE O TABULEIRO não espera na margem: a linha reta até o alvo
+    // pode "roçar" a lâmina fora do retângulo da ponte (a saída do vão é
+    // inclinada) e o detector a congelava EM CIMA da ponte, para sempre. Sobre o
+    // tabuleiro ela segue para a saída — o alinhamento ao centro do vão cuida do
+    // resto logo abaixo.
+    const onDeck = (state.config.arena.water ?? []).some((w) =>
+      w.bridges.some((b) => pointInRect(u.x, u.y, b)),
+    );
+    // Sem ponte pronta, a margem é o fim da linha: a tropa NÃO congela onde está —
+    // ela avança até a cabeceira do canteiro mais próximo e espera ali, pronta
+    // para a travessia. Sem canteiro alcançável, espera no lugar.
+    if (!cross && !onDeck && pathHitsWater(state.config.arena, u.x, u.y, tx, ty)) {
+      u.waitingWater = true;
+      const wait = bridgeWaitPoint(state, u, tx, ty);
+      if (!wait) {
+        delete u.bankHold;
+        return;
+      }
+      // DISTÂNCIA PERPENDICULAR À MARGEM: a espera é "encostar na água", não
+      // chegar num pixel exato — por isso a histerese (entra a 4.5, só retoma
+      // se afastarem >7). Sem ela a tropa inteira vibrava no limite do raio.
+      // O ALONG mede o quanto falta ao longo da margem: para a tropa comum o
+      // posto de espera é a própria projeção (along≈0), mas o engenheiro com
+      // canteiro tem posto EXATO — sem essa trava ele "chegava" na margem a
+      // 20 unidades do canteiro e congelava sem nunca construir a ponte.
+      const perp = wait.vertical ? Math.abs(u.x - wait.x) : Math.abs(u.y - wait.y);
+      const along = wait.vertical ? Math.abs(u.y - wait.y) : Math.abs(u.x - wait.x);
+      const holdRadius = u.bankHold ? 7 : 4.5;
+      // O engenheiro no posto de obra tem que chegar AO POSTO (2D): a folga da
+      // fila comum deixava ele "segurando" a 10+ unidades do canteiro, fora do
+      // alcance de construção — e a multidão o empurrava para fora do posto
+      // num ciclo de oscilar/soltar que gerava centenas de reversões.
+      const arrived = wait.ownSite
+        ? dist(u.x, u.y, wait.x, wait.y) <= (u.bankHold ? 3.5 : 2.2)
+        : perp <= holdRadius && along <= 6;
+      if (arrived) {
+        u.bankHold = true;
+        u.speedCur = 0;
+        return;
+      }
+      delete u.bankHold;
+      goalX = wait.x;
+      goalY = wait.y;
+    } else {
+      u.waitingWater = false;
+      delete u.bankHold;
+      delete u.bankWaitBand;
+      delete u.bankWaitPos;
+    }
     if (cross) {
       const band = cross.band;
       const centerX = (band.from[0] + band.to[0]) / 2;

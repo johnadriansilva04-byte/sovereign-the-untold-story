@@ -17,6 +17,7 @@ import {
 import { aiTickSide } from "@/game/battle/ai";
 import { buildBattleConfig, defaultNation, missionById } from "@/game/battle/missions";
 import type { BattleConfig, BattleState, BattleUnit, Side } from "@/game/battle/types";
+import { openAllBridges } from "./bridges";
 
 function testConfig(overrides: Partial<BattleConfig> = {}): BattleConfig {
   const base = buildBattleConfig({
@@ -114,6 +115,7 @@ describe("produção territorial", () => {
 
   it("infantaria produzida auto-garnesse uma arma pesada aliada", () => {
     const state = createBattle(testConfig());
+    openAllBridges(state); // o canteiro fica além do rio: o engenheiro precisa da travessia
     const tower = state.structures.find((s) => s.side === "blue" && s.kind === "torre")!;
     const terr = ownedTerritory(state, "blue");
     const eng = place(state, "blue", "inf-engenheiro", tower.x, tower.y);
@@ -251,6 +253,7 @@ describe("produção territorial", () => {
 describe("ponte construível", () => {
   it("rio nasce intransitável; engenheiro ergue o tabuleiro e a travessia abre", () => {
     const cfg = testConfig();
+    delete cfg.operationalTarget; // canteiros fechados: a prova é a obra, não a missão
     cfg.arena = arenaById("arena-rio");
     const state = createBattle(cfg);
 
@@ -273,6 +276,7 @@ describe("ponte construível", () => {
 describe("economia de guerra da IA", () => {
   it("engenheiro ocioso assume o canteiro e a fábrica entrega uma tropa", () => {
     const state = createBattle(testConfig());
+    openAllBridges(state); // pontes prontas: o engenheiro ocioso vai para a produção
     const terr = ownedTerritory(state, "red");
     const eng = place(state, "red", "inf-engenheiro", terr.x, terr.y);
     const before = state.red.units.filter((u) => u.alive).length;
@@ -294,6 +298,7 @@ describe("economia de guerra da IA", () => {
 
   it("doutrina de pontes destaca engenheiro para erguer a travessia", () => {
     const cfg = testConfig({ enemyDoctrine: "pontes" });
+    delete cfg.operationalTarget;
     cfg.arena = arenaById("arena-rio");
     const state = createBattle(cfg);
     const base = state.structures.find((s) => s.side === "red" && s.kind === "base-principal")!;
@@ -307,6 +312,7 @@ describe("economia de guerra da IA", () => {
 
   it("IA azul constrói ponte sem doutrina quando não há nenhuma travessia", () => {
     const cfg = testConfig();
+    delete cfg.operationalTarget;
     cfg.arena = arenaById("arena-rio");
     const state = createBattle(cfg);
     const base = state.structures.find((s) => s.side === "blue" && s.kind === "base-principal")!;

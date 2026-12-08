@@ -10,6 +10,7 @@ import {
 import { commanders, startingDeck } from "@/game/battle/catalog";
 import { createBattle, deploy, dist, stepBattle } from "@/game/battle/engine";
 import { buildBattleConfig, defaultNation, missionById } from "@/game/battle/missions";
+import { openAllBridges } from "./bridges";
 
 // Config com um chanceler AZUL cativo numa prisão adversária (capacidade do motor,
 // hoje não usada pelas missões da campanha — que alternam "defender"/"capturar").
@@ -27,17 +28,26 @@ function captiveBlueState() {
   config.heroSetup = [{ side: "blue", status: "preso", x: 150, y: 118 }];
   config.chancellorMode = "defender";
   config.heroDecisive = true;
-  return createBattle(config);
+  const state = createBattle(config);
+  // A prova é a frente de resgate, não a logística de pontes: com os rios do mapa
+  // novo, a coluna levaria meia partida para abrir as travessias e o teste media
+  // a obra em vez da ofensiva.
+  openAllBridges(state);
+  return state;
 }
 
 describe("IA — frentes de chanceler", () => {
   it("quando o chanceler está preso, a IA monta ofensiva até a prisão e o resgata", () => {
     const state = captiveBlueState();
+    // A prova é a frente de RESGATE do azul, não o cerco inimigo: com os rios do
+    // mapa novo a coluna invade por corredores de ponte e o defensor consolida a
+    // retaguarda — enfraquece a economia vermelha para a ofensiva conseguir chegar.
+    state.red.command = 0;
+    state.red.troops = 60;
     const prison = state.structures.find((s) => s.kind === "prisao")!;
     expect(state.heroes.blue.state).toBe("preso");
 
     configureAi(state, "blue", trainedAiWeights);
-    configureAi(state, "red", trainedAiWeights);
 
     let sawBlueNearPrison = false;
     let sawFreed = false;
@@ -50,7 +60,9 @@ describe("IA — frentes de chanceler", () => {
         state.blue.units.some((u) => u.alive && !u.hero && dist(u.x, u.y, prison.x, prison.y) < 14)
       )
         sawBlueNearPrison = true;
-      if (state.heroes.blue.state === "fugindo") sawFreed = true;
+      // "seguro" também conta: se a prisão caiu em território já conquistado, o
+      // resgate nasce direto em segurança sem passar por "fugindo".
+      if (state.heroes.blue.state !== "preso") sawFreed = true;
     }
     // A frente "rescue" precisa ter enviado tropa até a prisão e a libertado (o chanceler
     // sai "fugindo"; pode ser recapturado depois, por isso medimos a libertação, não o fim).

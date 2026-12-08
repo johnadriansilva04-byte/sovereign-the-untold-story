@@ -16,8 +16,9 @@ import type {
   SupportCard,
   Territory,
   UnitCategory,
+  WaterBand,
 } from "./types";
-import { deepenY, spreadX } from "./world";
+import { deepenY, spreadX, WORLD_H, WORLD_W } from "./world";
 
 // ---------------------------------------------------------------------------
 // Cartas militares — cada categoria tem identidade visual e balística própria
@@ -1526,8 +1527,8 @@ function standardTerritories(): Territory[] {
   const list: Territory[] = [
     // BASES NEUTRAS no eixo perpendicular à diagonal: instalações militares já erguidas,
     // de ninguém. São o prêmio central — quem as toma ganha posição sem construir.
-    terr("bn-n", "Base Neutra Norte", 60, 8, 6, true),
-    terr("bn-s", "Base Neutra Sul", 40, 38, 6, true),
+    terr("bn-n", "Base Neutra Norte", 57, 8, 6, true),
+    terr("bn-s", "Base Neutra Sul", 35, 38, 6, true),
     // NÓ ESTRATÉGICO central: quem o domina dobra a renda territorial e acelera a
     // produção em 25%. É o prêmio que decide a partida — não basta ter mais territórios,
     // é preciso segurar o cruzamento que liga os dois lados.
@@ -1984,6 +1985,102 @@ export const arenas: Arena[] = [
   },
 ];
 
+// RIOS DOS MÓTULOS: o teatro é uma faixa de 5 setores (colunas). Um rio corta o
+// mapa de ponta a ponta em cada fronteira de módulo — a única travessia é a ponte
+// construtível, então avançar de um setor ao outro exige um engenheiro em obra.
+// Cada rio tem duas pontes (rota norte e rota sul) para não virar gargalo único.
+// Coordenadas de MUNDO (pós-escala): as faixas nascem fora da tela e morrem fora
+// dela, garantindo que nenhum desvio contorne a água pelas bordas.
+function moduleRivers(): WaterBand[] {
+  const bands: WaterBand[] = [];
+  for (let k = 1; k <= 4; k += 1) {
+    const x = (WORLD_W / 5) * k;
+    bands.push({
+      id: `rio-modulo-${k}`,
+      from: [x, -12],
+      to: [x, WORLD_H + 12],
+      width: 4.5,
+      bridges: [0.32, 0.68].map((f) => ({
+        x: x - 5,
+        y: WORLD_H * f - 6,
+        w: 10,
+        h: 12,
+      })),
+    });
+  }
+  return bands;
+}
+
+// ESTRADAS DOS MÓTULOS: cada setor (coluna entre dois rios) recebe um par de
+// percursos fixos — a rota NORTE e a rota SUL — ligando as cabeceiras das pontes
+// à malha interna. As estradas passam encostadas nos territórios do setor:
+// avançar pela estrada É conquistar. Um conector vertical no meio do setor liga
+// as duas rotas, então há vários caminhos programados entre qualquer par de
+// pontos. Coordenadas de MUNDO, alinhadas às cabeceiras das pontes dos rios.
+function moduleRoads(territories: Territory[]): NonNullable<Arena["roads"]> {
+  const roads: NonNullable<Arena["roads"]> = [];
+  const MODULES = 5;
+  const riverX = (k: number) => (WORLD_W / MODULES) * k;
+  const BANK = 4.75; // meia-lâmina (2.25) + folga (2.5): a cabeceira da ponte
+  const northY = WORLD_H * 0.32;
+  const southY = WORLD_H * 0.68;
+  const midY = (northY + southY) / 2;
+
+  const pickTerritories = (
+    list: Territory[],
+    yLo: number,
+    yHi: number,
+    junctionX: number,
+    junctionY: number,
+  ): [number, number][] => {
+    // Territórios do corredor da rota, espaçados em X, + o cruzamento fixo no
+    // meio do setor (é ele que costura a estrada com o conector vertical).
+    const pts: [number, number][] = [[junctionX, junctionY]];
+    for (const t of list) {
+      if (pts.length >= 4) break;
+      if (t.y < yLo || t.y > yHi) continue;
+      if (Math.abs(t.x - junctionX) < 7) continue;
+      if (pts.some((p) => Math.abs(p[0] - t.x) < 8)) continue;
+      pts.push([t.x, t.y]);
+    }
+    return pts.sort((a, b) => a[0] - b[0]);
+  };
+
+  for (let m = 0; m < MODULES; m += 1) {
+    const xL = m === 0 ? 4 : riverX(m) + BANK;
+    const xR = m === MODULES - 1 ? WORLD_W - 4 : riverX(m + 1) - BANK;
+    const mid = (xL + xR) / 2;
+    const inside = territories.filter((t) => t.x > xL - 2 && t.x < xR + 2);
+    const north = inside.filter((t) => t.y < WORLD_H * 0.55);
+    const south = inside.filter((t) => t.y >= WORLD_H * 0.45);
+
+    const nInner = pickTerritories(north, WORLD_H * 0.14, WORLD_H * 0.52, mid, northY);
+    roads.push({
+      id: `estrada-norte-m${m}`,
+      module: m,
+      points: [[xL, northY], ...nInner, [xR, northY]],
+    });
+    const sInner = pickTerritories(south, WORLD_H * 0.5, WORLD_H * 0.9, mid, southY);
+    roads.push({
+      id: `estrada-sul-m${m}`,
+      module: m,
+      points: [[xL, southY], ...sInner, [xR, southY]],
+    });
+    // Conector do setor: liga a rota norte à sul — quem quer trocar de corredor
+    // não precisa voltar até a ponte.
+    roads.push({
+      id: `estrada-vertical-m${m}`,
+      module: m,
+      points: [
+        [mid, northY],
+        [mid + (m % 2 === 0 ? 6 : -6), midY],
+        [mid, southY],
+      ],
+    });
+  }
+  return roads;
+}
+
 // As arenas são autorais num espaço de projeto de 100×46. `toWorldArena` reescala
 // X (spreadX) e Y (deepenY) para o mundo atual (`WORLD_W`/`WORLD_H`), deixando o campo
 // mais LARGO e mais FUNDO sem reescrever à mão cada coordenada. Os RAIOS NÃO mudam:
@@ -1991,28 +2088,52 @@ export const arenas: Arena[] = [
 function toWorldArena(a: Arena): Arena {
   const sx = spreadX;
   const dy = deepenY;
+  // Arena sem rio próprio ganha o sistema de rios dos módulos; a arena de
+  // travessia (arena-rio) já traz as próprias faixas e pontes.
+  const moduleMap = (a.water ?? []).length === 0;
+  const water: WaterBand[] = moduleMap
+    ? moduleRivers()
+    : (a.water ?? []).map((w) => {
+          const vertical = Math.abs(w.to[1] - w.from[1]) >= Math.abs(w.to[0] - w.from[0]);
+          const widthScale = vertical ? sx(1) - sx(0) : dy(1) - dy(0);
+          return {
+            ...w,
+            from: [sx(w.from[0]), dy(w.from[1])] as [number, number],
+            to: [sx(w.to[0]), dy(w.to[1])] as [number, number],
+            width: w.width * widthScale,
+            bridges: w.bridges.map((b) => ({
+              x: sx(b.x),
+              y: dy(b.y),
+              w: sx(b.x + b.w) - sx(b.x),
+              h: dy(b.y + b.h) - dy(b.y),
+            })),
+          };
+        });
+  const territories = a.territories.map((t) => ({ ...t, x: sx(t.x), y: dy(t.y) }));
   return {
     ...a,
     controlPoints: a.controlPoints.map((p) => ({ ...p, x: sx(p.x), y: dy(p.y) })),
-    territories: a.territories.map((t) => ({ ...t, x: sx(t.x), y: dy(t.y) })),
+    territories,
+    ...(moduleMap ? { roads: moduleRoads(territories) } : {}),
     structures: a.structures.map((s) => ({ ...s, x: sx(s.x), y: dy(s.y) })),
-    obstacles: a.obstacles.map((o) => ({ ...o, x: sx(o.x), y: dy(o.y) })),
-    water: (a.water ?? []).map((w) => {
-      const vertical = Math.abs(w.to[1] - w.from[1]) >= Math.abs(w.to[0] - w.from[0]);
-      const widthScale = vertical ? sx(1) - sx(0) : dy(1) - dy(0);
-      return {
-        ...w,
-        from: [sx(w.from[0]), dy(w.from[1])] as [number, number],
-        to: [sx(w.to[0]), dy(w.to[1])] as [number, number],
-        width: w.width * widthScale,
-        bridges: w.bridges.map((b) => ({
-          x: sx(b.x),
-          y: dy(b.y),
-          w: sx(b.x + b.w) - sx(b.x),
-          h: dy(b.y + b.h) - dy(b.y),
-        })),
-      };
-    }),
+    // OBSTÁCULOS LONGE DAS PONTES: os canteiros foram desenhados para o mundo
+    // novo, mas as arenas trouxeram obstáculos nas coordenadas ANTIGAS — após a
+    // escala, um rochedo pode cair em cima da cabeceira e fechar a travessia
+    // para sempre (a tropa empurra contra a pedra e a margem ao mesmo tempo).
+    // Obstacle que intercepta o vão ou suas approachable é removido.
+    obstacles: a.obstacles
+      .map((o) => ({ ...o, x: sx(o.x), y: dy(o.y) }))
+      .filter((o) => {
+        if (!o.blocksGround) return true;
+        return (water ?? []).every((w) =>
+          w.bridges.every((b) => {
+            const nx = Math.max(b.x, Math.min(o.x, b.x + b.w));
+            const ny = Math.max(b.y, Math.min(o.y, b.y + b.h));
+            return Math.hypot(o.x - nx, o.y - ny) > o.radius + 2;
+          }),
+        );
+      }),
+    water,
     routes: a.routes.map((r) => ({
       from: [sx(r.from[0]), dy(r.from[1])] as [number, number],
       to: [sx(r.to[0]), dy(r.to[1])] as [number, number],

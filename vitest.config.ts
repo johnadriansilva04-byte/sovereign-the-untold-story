@@ -9,9 +9,12 @@ export default defineConfig({
     globals: true,
     setupFiles: ["./src/test/setup.ts"],
     include: ["src/**/*.{test,spec}.{ts,tsx}"],
-    // As simulações de partida completa (auto-treino e curva de dificuldade) rodam
-    // centenas de batalhas de 300s; sob carga paralela passam de 5s com folga.
-    testTimeout: 30000,
+    // As simulações de partida completa (auto-treino, curva de dificuldade e as
+    // 50 missões da regressão de movimento) rodam centenas de batalhas de ~250 s
+    // de jogo cada; sob a carga paralela da suíte inteira, um teste isolado que
+    // leva 9 s pode passar de 30 s. O teto generoso evita falso negativo por
+    // contenção de CPU — travamentos reais ainda aparecem, só mais tarde.
+    testTimeout: 120000,
   },
   resolve: {
     alias: { "@": path.resolve(__dirname, "./src") },
