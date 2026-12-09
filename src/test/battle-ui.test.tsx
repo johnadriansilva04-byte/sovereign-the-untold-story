@@ -443,9 +443,10 @@ describe("interface da batalha", () => {
       />,
     );
     const svg = container.querySelector("svg")!;
-    // O glifo do inimigo tem um <g transform=...scale(...)> com escala > 1 (ampliado).
+    // O glifo do inimigo usa o modelo real e mantém escala de leitura no macro
+    // (pequena de propósito: visão estratégica, não close de personagem).
     const scaled = [...svg.querySelectorAll("g[transform]")].some((g) =>
-      /scale\((?:[2-9](?:\.[0-9]+)?)\)/.test(g.getAttribute("transform") ?? ""),
+      /scale\((?:0\.[3-9]|[1-9])(?:\.[0-9]+)?\)/.test(g.getAttribute("transform") ?? ""),
     );
     expect(scaled).toBe(true);
     // E não é mais um ponto cinza: o inimigo é desenhado com o MODELO real da carta

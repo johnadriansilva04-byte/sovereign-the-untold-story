@@ -226,7 +226,7 @@ describe("câmera de comando", () => {
       seed: 7,
     });
     const state = createBattle(config);
-    render(
+    const { container } = render(
       <BattleArena
         state={state}
         selectedUnitId={null}
@@ -246,6 +246,17 @@ describe("câmera de comando", () => {
     expect(screen.getByTestId("territory-t-m1b")).toBeTruthy();
     expect(screen.getByTestId("territory-t-nw")).toBeTruthy();
     expect(screen.getByTestId("control-point-cp-m1")).toBeTruthy();
+    // O recorte é exato: M1 termina em 42 e M2 começa em 42, sem faixa compartilhada.
+    const stage = screen.getByTestId("battle-stage");
+    expect(stage.dataset["sectorWest"]).toBe("0");
+    expect(stage.dataset["sectorEast"]).toBe("42");
+    expect(stage.dataset["unitTargetPx"]).toBe("18");
+    expect(container.querySelectorAll('[data-testid^="build-pad-"]').length).toBeGreaterThan(0);
+    fireEvent.click(screen.getByTestId("sector-tab-m2"));
+    expect(stage.dataset["sectorWest"]).toBe("42");
+    expect(stage.dataset["sectorEast"]).toBe("84");
+    fireEvent.click(screen.getByTestId("camera-macro"));
+    expect(stage.dataset["unitTargetPx"]).toBe("7");
   });
 
   it("MACRO mostra força e composição do setor; MICRO esconde os rótulos", () => {

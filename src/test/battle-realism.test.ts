@@ -66,6 +66,26 @@ function shellAt(x: number, y: number, splash: number): Projectile {
   };
 }
 
+describe("ritmo de deslocamento", () => {
+  it("unitSpeedScale reduz o avanço sem alterar as regras de combate", () => {
+    const fast = createBattle(testConfig({ unitSpeedScale: 1 }));
+    const slow = createBattle(testConfig({ unitSpeedScale: 0.5 }));
+    const fastUnit = place(fast, "blue", "inf-fuzileiros", 20, 50);
+    const slowUnit = place(slow, "blue", "inf-fuzileiros", 20, 50);
+    for (const unit of [fastUnit, slowUnit]) {
+      unit.order = "avancar";
+      unit.goalX = 40;
+      unit.goalY = 50;
+      unit.holdAtGoal = true;
+    }
+    for (let i = 0; i < 10; i += 1) {
+      stepBattle(fast, 0.1);
+      stepBattle(slow, 0.1);
+    }
+    expect(fastUnit.x - 20).toBeGreaterThan(slowUnit.x - 20);
+  });
+});
+
 describe("precisão e supressão", () => {
   it("explosão próxima suprime a unidade inimiga", () => {
     const state = createBattle(testConfig());

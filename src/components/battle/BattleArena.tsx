@@ -92,11 +92,9 @@ const MODULE_GROUPS: {
   { label: "M5", name: "Sudeste", x: 189, y: 12, focusX: 179, focusY: 150 },
 ];
 
-/** Recorte do setor: a coluna inteira + a ponte de saída (meia largura do tabuleiro).
- *  O setor M5 não tem saída a leste, então inclui a ponte de entrada a oeste.
- *  A borda NÃO invade o miolo do setor vizinho: só a cabeceira da ponte, que é o
- *  conector entre os dois mapas. */
-const SECTOR_BRIDGE_PAD = 4;
+/** Recorte do setor: exatamente a coluna do módulo. A ponte é liberada à parte no
+ *  clipPath (só o retângulo do tabuleiro), então não há faixa compartilhada. */
+const SECTOR_BRIDGE_PAD = 0;
 function sectorBounds(index: number) {
   const width = WORLD_W / MODULE_GROUPS.length;
   const x0 = index * width;
@@ -1367,21 +1365,6 @@ export function BattleArena({
   // módulo + cabeceira da ponte. Fora do recorte fica o fundo do palco, nunca os
   // outros setores. O polígono é calculado na mesma projeção da câmera.
   const sectorClip = sectorFit;
-  // Fundo do modo setor: o MESMO terreno do setor, ampliado, desfocado e escurecido,
-  // preenche as laterais. Não mostra outros módulos nem deixa faixas pretas vazias.
-  const coverFocus = displayFocus ?? cameraFocus;
-  const camCover =
-    sectorIndex !== null && coverFocus
-      ? cameraFor(
-          stageW,
-          stageH,
-          arenaView,
-          { ...coverFocus, zoom: 3.2 },
-          false,
-          hudTopInset,
-          sectorFit ?? undefined,
-        )
-      : null;
   const sectorClipPoints = sectorClip
     ? [
         projectPoint(cam, sectorClip.west, 0),
@@ -1392,11 +1375,32 @@ export function BattleArena({
         .map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`)
         .join(" ")
     : null;
+  // A PONTE fica centrada na divisa: o recorte exato cortaria metade dela. Abrimos
+  // apenas o retângulo do tabuleiro (união no clipPath), sem liberar o terreno vizinho.
+  const sectorBridgeClipPoints =
+    sectorFit === null
+      ? []
+      : (state.config.arena.water ?? [])
+          .flatMap((w) => w.bridges)
+          .filter((b) => {
+            const bx = b.x + b.w / 2;
+            return Math.abs(bx - sectorFit.x1) < 1.5 || Math.abs(bx - sectorFit.x0) < 1.5;
+          })
+          .map((b) =>
+            [
+              projectPoint(cam, b.x, b.y - 2.6),
+              projectPoint(cam, b.x + b.w, b.y - 2.6),
+              projectPoint(cam, b.x + b.w, b.y + b.h + 2.2),
+              projectPoint(cam, b.x, b.y + b.h + 2.2),
+            ]
+              .map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`)
+              .join(" "),
+          );
   // ESCALA DE LEITURA DAS PEÇAS: o glifo é dimensionado em PIXELS de tela, não em
   // unidades do mundo. No MACRO o alvo é pequeno (visão estratégica: soldados e
   // veículos não podem ocupar quarteirões); no setor sobe um pouco e no close é maior.
   // O fator é só de DESENHO — raio, alcance, dano e velocidade seguem intactos.
-  const unitTargetPx = cameraMode === "macro" ? 11 : sectorIndex !== null ? 18 : 40;
+  const unitTargetPx = cameraMode === "macro" ? 7 : sectorIndex !== null ? 18 : 40;
   const unitViewScale = Math.max(
     0.35,
     Math.min(1.8, unitTargetPx / (2.7 * Math.max(0.1, cameraScale(cam)))),
@@ -2000,6 +2004,7 @@ export function BattleArena({
           showRegion={!micro || sectorView}
           showStreets={!micro || sectorView}
           labelBounds={sectorFit ?? undefined}
+          sectorView={sectorView}
         />
       )),
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -2197,33 +2202,21 @@ export function BattleArena({
         data-camera-y={cameraFocus?.y ?? WORLD_H / 2}
         data-camera-zoom={cameraFocus?.zoom ?? 1}
         data-camera-scale={cameraScale(cam).toFixed(2)}
+        data-unit-target-px={unitTargetPx}
         data-sector={sectorIndex === null ? "" : MODULE_GROUPS[sectorIndex]!.label}
+        data-sector-west={sectorFit?.west ?? ""}
+        data-sector-east={sectorFit?.east ?? ""}
         className="relative flex h-full w-full items-center justify-center overflow-hidden"
       >
-        {sectorIndex !== null && camCover && (
-          <>
-            <div
-              aria-hidden
-              className="pointer-events-none absolute inset-0 z-0 overflow-hidden"
-              style={{ filter: "blur(9px) saturate(0.72) brightness(0.4)" }}
-            >
-              <svg
-                viewBox={`0 0 ${stageW} ${stageH}`}
-                preserveAspectRatio="xMidYMid slice"
-                className="h-full w-full"
-              >
-                <g transform={cameraMatrix2d(camCover)}>{groundLayer}</g>
-              </svg>
-            </div>
-            <div
-              aria-hidden
-              className="pointer-events-none absolute inset-0 z-0"
-              style={{
-                background:
-                  "radial-gradient(circle at 50% 48%, transparent 28%, rgba(3,5,4,0.38) 62%, rgba(3,5,4,0.78) 100%)",
-              }}
-            />
-          </>
+        {sectorIndex !== null && (
+          <div
+            aria-hidden
+            className="pointer-events-none absolute inset-0 z-0"
+            style={{
+              background:
+                "radial-gradient(circle at 50% 46%, rgba(14,18,14,0.92) 0%, rgba(7,10,8,0.98) 58%, rgba(3,5,4,1) 100%)",
+            }}
+          />
         )}
         {/* A câmera é uma MATRIZ do SVG (escala uniforme + giro em retrato), aplicada ao
             grupo da cena. O `viewBox` é o palco em pixels de layout, então o encaixe é 1:1
@@ -2275,6 +2268,9 @@ export function BattleArena({
             {sectorClipPoints && (
               <clipPath id="sector-clip" clipPathUnits="userSpaceOnUse">
                 <polygon points={sectorClipPoints} />
+                {sectorBridgeClipPoints.map((points, i) => (
+                  <polygon key={`sector-bridge-clip-${i}`} points={points} />
+                ))}
               </clipPath>
             )}
             {/* Metades de influência: um TINTO radial nos cantos das bases (aliada a
@@ -2952,8 +2948,12 @@ export function BattleArena({
             )}
       </div>
 
-      {/* CÂMERA: MACRO e MICRO são o mesmo mapa 2D; o minimapa é o atalho de navegação. */}
-      <div className="pointer-events-none absolute right-2 top-32 z-30 flex w-44 flex-col items-end gap-1">
+      {/* CONTROLES DE SETOR/CÂMERA: painel discreto na borda esquerda, fora do
+          centro do campo. Não é minimapa: não desenha terreno nem tropas. */}
+      <div
+        data-testid="sector-nav"
+        className="pointer-events-none absolute left-2 top-24 z-30 flex w-40 flex-col items-start gap-1 opacity-85 transition hover:opacity-100"
+      >
         {sectorIndex !== null && (
           <div
             data-testid="sector-chip"
@@ -2963,7 +2963,7 @@ export function BattleArena({
               {MODULE_GROUPS[sectorIndex]!.label} · {MODULE_GROUPS[sectorIndex]!.name}
             </span>
             <span className="block font-mono text-[6px] uppercase tracking-[0.12em] text-muted-foreground">
-              setor em tela cheia · ponte à vista
+              setor inteiro · ▣ praças de obras
             </span>
           </div>
         )}
@@ -4492,6 +4492,7 @@ function TerritoryGlyph({
   showRegion = true,
   showStreets = true,
   labelBounds,
+  sectorView = false,
 }: {
   territory: Territory;
   region: Polygon;
@@ -4506,6 +4507,9 @@ function TerritoryGlyph({
   /** Na vista de SETOR o nome não pode vazar para o vizinho: prende o texto dentro
    *  do recorte do setor em vez de apenas dentro do mundo. */
   labelBounds?: { west: number; east: number } | undefined;
+  /** No mapa de setor, o território mostra a praça de obras (onde a base avançada
+   *  pode ser erguida). Fora dele o detalhe some para não poluir o macro. */
+  sectorView?: boolean;
 }) {
   const owned = t.owner !== "neutro";
   const color = owned ? sideColor(t.owner as Side) : "oklch(0.74 0.025 85)";
@@ -4549,6 +4553,30 @@ function TerritoryGlyph({
       {/* Base neutra: instalação militar já erguida no meio do mapa. Além do
           marcador de captura, desenha a estrutura (quem a toma assume a posição). */}
       {t.base && <NeutralBaseArt x={t.x} y={t.y} r={t.radius} color={color} owned={owned} />}
+      {/* PRAÇA DE OBRAS: cantoneiras tracejadas marcam o lote onde a base avançada
+          pode ser construída. É só leitura visual; a regra continua em buildSite. */}
+      {sectorView && !t.base && (
+        <g
+          data-testid={`build-pad-${t.id}`}
+          fill="none"
+          stroke={owned ? color : "oklch(0.86 0.1 82 / 0.9)"}
+          strokeWidth="0.55"
+          strokeOpacity="0.95"
+        >
+          {(() => {
+            const a = t.radius * 1.25;
+            const b = t.radius * 0.55;
+            return [
+              `M ${t.x - a} ${t.y - a + b} V ${t.y - a} H ${t.x - a + b}`,
+              `M ${t.x + a - b} ${t.y - a} H ${t.x + a} V ${t.y - a + b}`,
+              `M ${t.x + a} ${t.y + a - b} V ${t.y + a} H ${t.x + a - b}`,
+              `M ${t.x - a + b} ${t.y + a} H ${t.x - a} V ${t.y + a - b}`,
+            ].map((d, i) => (
+              <path key={i} d={d} strokeLinecap="square" />
+            ));
+          })()}
+        </g>
+      )}
       {/* MARCADOR DE CAPTURA no centro da região: um PÁTIO de suprimentos (anel
           tracejado + centro discreto), não um holofote branco. O ponto de controle
           hasteia bandeira; o território apenas delimita a área a dominar. */}

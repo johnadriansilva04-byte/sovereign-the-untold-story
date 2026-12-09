@@ -829,6 +829,12 @@ export interface BattleConfig {
   /** MARCHA ESTRATÉGICA: multiplicador de velocidade quando o destino está em outro
    *  módulo. Dentro do módulo o combate continua na velocidade normal. */
   strategicMarchScale?: number;
+  /** Ritmo global de deslocamento (só apresentação/jogo, não muda entre MACRO e
+   *  APROXIMAR). Preserva as diferenças de velocidade entre infantaria, veículos e drones. */
+  unitSpeedScale?: number;
+  /** Piso de tempo para o objetivo operacional decidir a partida. Sem ele, uma
+   *  captura cedo do ponto central encerrava a operação em poucos minutos. */
+  operationalGateSeconds?: number;
   victory?: "annihilation";
   // CARTAS-ESPÓLIO: cartas do arsenal adversário que o jogador ainda não possui. As
   // tropas azuis as reconhecem em campo e priorizam abatê-las para capturar a carta.

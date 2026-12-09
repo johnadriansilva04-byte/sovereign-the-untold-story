@@ -62,6 +62,23 @@ interface Setup {
   difficulty: Difficulty;
 }
 
+const MIN_MATCH_SECONDS = 15 * 60;
+const MAX_MATCH_SECONDS = 30 * 60;
+const UNIT_SPEED_SCALE = 0.55;
+
+/** Partidas curtas de missão viram 15–30 min; o ritmo de marcha é global e não
+ *  depende do modo de câmera. */
+export function normalizeBattleConfig(config: BattleConfig): BattleConfig {
+  const raw = config.duration > 0 ? config.duration : MIN_MATCH_SECONDS;
+  const scaled = raw < MIN_MATCH_SECONDS ? raw * 3 : raw;
+  return {
+    ...config,
+    duration: Math.round(Math.max(MIN_MATCH_SECONDS, Math.min(MAX_MATCH_SECONDS, scaled))),
+    unitSpeedScale: config.unitSpeedScale ?? UNIT_SPEED_SCALE,
+    operationalGateSeconds: config.operationalGateSeconds ?? MIN_MATCH_SECONDS,
+  };
+}
+
 /** Tela cheia automática: chamada no clique de "Iniciar operação" (gesto do usuário). */
 function enterBattleFullscreen(): void {
   if (typeof document === "undefined") return;
@@ -108,12 +125,12 @@ export function BattleScreen(props: BattleScreenProps) {
   }, [phase]);
 
   const config: BattleConfig | null = useMemo(() => {
-    if (props.presetConfig) return props.presetConfig;
+    if (props.presetConfig) return normalizeBattleConfig(props.presetConfig);
     if (!setup) return null;
     const mods = modsFromAccessories(activeAccessories(profile));
     const chapterNumber = chapterNumberForMission(setup.mission.id) ?? 1;
     const scale = enemyScalingForChapter(chapterNumber);
-    return {
+    return normalizeBattleConfig({
       ...buildBattleConfig({
       nation: profile.nation,
       mission: setup.mission,
@@ -136,7 +153,7 @@ export function BattleScreen(props: BattleScreenProps) {
       aiOpeningSeconds: 0,
       // Marcha entre blocos custa ~2 min; dentro do bloco a velocidade é tática.
       strategicMarchScale: 0.08,
-    };
+    });
   }, [setup, props.presetConfig, profile]);
 
   // Dificuldade efetiva: no modo preparação vem do Setup; no modo campanha/PvP

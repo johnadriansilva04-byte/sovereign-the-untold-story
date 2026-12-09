@@ -83,12 +83,12 @@
   --doc: oklch(0.72 0.05 82);
   --fiction: oklch(0.6 0.05 320);
   --ally: oklch(0.6 0.15 248);
-  --enemy: oklch(0.58 0.25 27);
+  --enemy: oklch(0.64 0.3 25);
   /* Uniforme: azul aliado legível como AZUL (não cinza) e vermelho inimigo SATURADO
      para a tropa adversária saltar da grama a qualquer zoom. O matiz continua sendo o
      identificador de lado; a saturação é a leitura de ameaça. */
   --ally-unit: oklch(0.62 0.16 248);
-  --enemy-unit: oklch(0.53 0.23 27);
+  --enemy-unit: oklch(0.63 0.3 25);
   --neutral: oklch(0.58 0.015 100);
   --ai: oklch(0.64 0.055 200);
   --sea: oklch(0.2 0.03 220);

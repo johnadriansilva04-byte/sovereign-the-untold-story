@@ -6271,6 +6271,9 @@ function moveToward(
   // produzir enquanto a coluna avança.
   const marching = d > 8 && !u.engaged && !u.builder && !u.crewTargetId;
   const pace = marching ? (state.config.strategicMarchScale ?? 1) : 1;
+  // Ritmo global constante: a troca MACRO/APROXIMAR muda só a câmera e o tamanho
+  // desenhado, nunca a velocidade física no mundo.
+  const desired = u.speed * gain * slow * pace * (state.config.unitSpeedScale ?? 1);
   // CONTORNO DE EMERGÊNCIA: quando o detector marca a unidade como travada, ela anda
   // em diagonal lateral por alguns instantes em vez de insistir na parede. É o que tira
   // a tropa do "canto" (obstáculo + separação + curva do rio) que a prendia.
@@ -6280,7 +6283,7 @@ function moveToward(
     const nx = (dx / d) * 0.35 + perp.x * s;
     const ny = (dy / d) * 0.35 + perp.y * s;
     const nl = Math.hypot(nx, ny) || 1;
-    const step = stepSpeed(u, u.speed * gain * slow * pace, dt, d);
+    const step = stepSpeed(u, desired, dt, d);
     advanceGround(state, u, (nx / nl) * step, (ny / nl) * step);
     return;
   }
@@ -6296,12 +6299,12 @@ function moveToward(
       const s =
         u.stallSign ?? (Math.sign(perp.x * (blocked.x - u.x) + perp.y * (blocked.y - u.y)) || 1);
       u.stallSign = s;
-      const step = stepSpeed(u, u.speed * gain * slow * pace, dt, d);
+      const step = stepSpeed(u, desired, dt, d);
       advanceGround(state, u, perp.x * step * s, perp.y * step * s);
       return;
     }
   }
-  const step = stepSpeed(u, u.speed * gain * slow * pace, dt, d);
+  const step = stepSpeed(u, desired, dt, d);
   advanceGround(state, u, (dx / d) * step, (dy / d) * step);
 }
 
@@ -6427,6 +6430,10 @@ function checkVictory(state: BattleState, dt: number): void {
   }
 
   const op = state.config.operationalTarget;
+  // O objetivo operacional não decide a guerra no primeiro minuto: ele só passa a
+  // valer depois do piso de duração (15 min na campanha). O relógio de posse continua
+  // correndo desde a captura; o piso muda apenas o momento em que ele encerra a partida.
+  const opGate = state.config.operationalGateSeconds ?? 0;
   if (op) {
     const p = allPoints.find((x) => x.id === op.controlPointId);
     if (p) {
@@ -6446,9 +6453,9 @@ function checkVictory(state: BattleState, dt: number): void {
         p.owner === "red"
           ? hold(state, "red-op", !contested, dt)
           : hold(state, "red-op", false, dt);
-      if (blueHeld >= op.seconds)
+      if (state.t >= opGate && blueHeld >= op.seconds)
         return finish(state, "vitoria", `Objetivo operacional cumprido: ${p.name} mantido.`);
-      if (redHeld >= op.seconds)
+      if (state.t >= opGate && redHeld >= op.seconds)
         return finish(state, "derrota", `Objetivo operacional perdido: ${p.name} tomado.`);
     }
   }
