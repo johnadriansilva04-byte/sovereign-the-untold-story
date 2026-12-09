@@ -55,6 +55,7 @@ import type {
   Obstacle,
   Order,
   Projectile,
+  Rect,
   Side,
   Structure,
   Territory,
@@ -64,12 +65,14 @@ import type {
 
 type CameraMode = "macro" | "micro";
 const MACRO_ZOOM = 1;
-const MICRO_ZOOM = 2.4;
-// ENTRAR NUM MÓDULO: zoom que enquadra o setor inteiro (coluna do mapa) com um
-// respiro dos vizinhos — não o close do chanceler nem o mapa aberto.
-const MODULE_ZOOM = 3.1;
-const MICRO_RADIUS = 54;
-const MIN_ZOOM = 1.2;
+// APROXIMAR: enquadramento TÁTICO do campo inteiro, não um recorte pequeno. O zoom
+// ainda deixa a maior parte do teatro visível, mas já troca a leitura estratégica pela
+// leitura de terreno/unidades. O jogador pode arrastar e aproximar mais.
+const TACTICAL_ZOOM = 1.6;
+// ENTRAR NUM MÓDULO: a coluna do setor inteira cabe na tela. O recorte do palco
+// esconde os outros módulos; o zoom 1 mostra a altura completa do teatro.
+const SECTOR_ZOOM = 1;
+const MIN_ZOOM = 1;
 const MAX_ZOOM = 3.8;
 
 /** Cinco módulos do teatro, distribuídos em colunas. O rótulo fica no topo do mapa;
@@ -88,6 +91,25 @@ const MODULE_GROUPS: {
   { label: "M4", name: "Leste", x: 147, y: 12, focusX: 147, focusY: 95 },
   { label: "M5", name: "Sudeste", x: 189, y: 12, focusX: 179, focusY: 150 },
 ];
+
+/** Recorte do setor: a coluna inteira + a cabeceira da ponte de saída. O setor M5
+ *  não tem saída a leste, então inclui a ponte de entrada a oeste. */
+function sectorBounds(index: number) {
+  const width = WORLD_W / MODULE_GROUPS.length;
+  const x0 = index * width;
+  const x1 = x0 + width;
+  // M1 entra pela borda oeste; M2–M4 começam logo depois do rio anterior (sem
+  // mostrar a ponte de trás) e terminam com a ponte de saída inteira; M5 entra
+  // pela ponte oeste, já que não tem saída a leste.
+  const west =
+    index === 0
+      ? 0
+      : index === MODULE_GROUPS.length - 1
+        ? Math.max(0, x0 - 10)
+        : Math.min(WORLD_W, x0 + 4.5);
+  const east = index === MODULE_GROUPS.length - 1 ? WORLD_W : Math.min(WORLD_W, x1 + 10);
+  return { west, east, x0, x1 };
+}
 /** Terço inimigo do teatro: no início ele é névoa de guerra. Só é revelado quando
  *  uma força aliada cruza a linha ou toma um território do outro lado. */
 const ENEMY_ZONE_X = (WORLD_W * 2) / 3;
@@ -126,6 +148,9 @@ interface Props {
   onDriveHero?: (dx: number, dy: number) => void;
   /** Avisa a tela quando a câmera entra/sai do micro (mesmo mapa 2D, mais próximo). */
   onCameraModeChange?: (mode: "macro" | "micro") => void;
+  /** Altura real do HUD sobreposto (px). A câmera reserva essa faixa no topo; sem isso
+   *  o campo começava 116 px abaixo mesmo com a barra recolhida, sobrando faixa morta. */
+  hudTopInset?: number;
 }
 
 // Cores de EQUIPE na cor CHEIA: usadas nas zonas do terreno, no anel de seleção e na
@@ -482,147 +507,339 @@ function terrainRelief(terrain: string): Relief[] {
   return out;
 }
 
-// Rio: só nas travessias. Uma faixa sinuosa com margens de areia e veios claros dá a
-// leitura de água corrente sem virar um bloco azul chapado.
-function WaterBandGlyph({ band }: { band: WaterBand }) {
-  const [x1, y1] = band.from;
-  const [x2, y2] = band.to;
-  const vertical = Math.abs(y2 - y1) >= Math.abs(x2 - x1);
-  const len = Math.hypot(x2 - x1, y2 - y1) || 1;
-  // Leito levemente sinuoso: a colisão continua na faixa reta (geometria de jogo), mas
-  // o desenho ganha curva e irregularidade — rio de verdade não é um canal de régua.
-  const nx = -(y2 - y1) / len;
-  const ny = (x2 - x1) / len;
-  const wobble = (t: number) => Math.sin(t * Math.PI * 2.6 + 0.7) * band.width * 0.16;
-  const d = Array.from({ length: 11 }, (_, i) => {
-    const t = i / 10;
-    const off = wobble(t);
-    const px = x1 + (x2 - x1) * t + nx * off;
-    const py = y1 + (y2 - y1) * t + ny * off;
-    return `${i === 0 ? "M" : "L"}${px.toFixed(2)},${py.toFixed(2)}`;
-  }).join(" ");
+// RIO: um curso contínuo, não uma fita reta. Os segmentos de colisão do motor são
+// encadeados num único traçado, com curvas arredondadas, largura variável, margem de
+// areia, juncos, pedras e veios de correnteza. As pontes são desenhadas por cima,
+// como estrutura física (tabuleiro, guarda-corpo, treliça, cabeceiras e acessos).
+type CoursePoint = { x: number; y: number };
+
+function buildCoursePoints(bands: WaterBand[]): CoursePoint[] {
+  const remaining = [...bands];
+  const first = remaining.shift();
+  if (!first) return [];
+  const pts: CoursePoint[] = [
+    { x: first.from[0], y: first.from[1] },
+    { x: first.to[0], y: first.to[1] },
+  ];
+  while (remaining.length) {
+    const last = pts[pts.length - 1]!;
+    const idx = remaining.findIndex((b) => {
+      const atFrom = Math.abs(b.from[0] - last.x) < 0.02 && Math.abs(b.from[1] - last.y) < 0.02;
+      const atTo = Math.abs(b.to[0] - last.x) < 0.02 && Math.abs(b.to[1] - last.y) < 0.02;
+      return atFrom || atTo;
+    });
+    if (idx < 0) break;
+    const band = remaining.splice(idx, 1)[0]!;
+    const atFrom = Math.abs(band.from[0] - last.x) < 0.02 && Math.abs(band.from[1] - last.y) < 0.02;
+    pts.push(atFrom ? { x: band.to[0], y: band.to[1] } : { x: band.from[0], y: band.from[1] });
+  }
+  return pts;
+}
+
+function roundedCourse(points: CoursePoint[], radius = 7, steps = 7): CoursePoint[] {
+  if (points.length < 2) return points;
+  const out: CoursePoint[] = [points[0]!];
+  for (let i = 1; i < points.length - 1; i += 1) {
+    const prev = points[i - 1]!;
+    const p = points[i]!;
+    const next = points[i + 1]!;
+    const inLen = Math.hypot(p.x - prev.x, p.y - prev.y) || 1;
+    const outLen = Math.hypot(next.x - p.x, next.y - p.y) || 1;
+    const r = Math.min(radius, inLen * 0.45, outLen * 0.45);
+    const a = { x: p.x - ((p.x - prev.x) / inLen) * r, y: p.y - ((p.y - prev.y) / inLen) * r };
+    const b = { x: p.x + ((next.x - p.x) / outLen) * r, y: p.y + ((next.y - p.y) / outLen) * r };
+    out.push(a);
+    for (let k = 1; k <= steps; k += 1) {
+      const t = k / (steps + 1);
+      const mt = 1 - t;
+      out.push({
+        x: mt * mt * a.x + 2 * mt * t * p.x + t * t * b.x,
+        y: mt * mt * a.y + 2 * mt * t * p.y + t * t * b.y,
+      });
+    }
+    out.push(b);
+  }
+  out.push(points[points.length - 1]!);
+  return out;
+}
+
+function sampleCourse(points: CoursePoint[], spacing = 1.5): CoursePoint[] {
+  if (points.length < 2) return points;
+  const out: CoursePoint[] = [points[0]!];
+  for (let i = 1; i < points.length; i += 1) {
+    const a = points[i - 1]!;
+    const b = points[i]!;
+    const len = Math.hypot(b.x - a.x, b.y - a.y);
+    const n = Math.max(1, Math.round(len / spacing));
+    for (let k = 1; k <= n; k += 1) {
+      const t = k / n;
+      out.push({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
+    }
+  }
+  return out;
+}
+
+function courseNormals(points: CoursePoint[]): CoursePoint[] {
+  return points.map((p, i) => {
+    const a = points[Math.max(0, i - 1)]!;
+    const b = points[Math.min(points.length - 1, i + 1)]!;
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const len = Math.hypot(dx, dy) || 1;
+    return { x: -dy / len, y: dx / len };
+  });
+}
+
+function courseRibbon(
+  points: CoursePoint[],
+  normals: CoursePoint[],
+  halfAt: (i: number, p: CoursePoint) => number,
+): string {
+  const left: string[] = [];
+  const right: string[] = [];
+  for (let i = 0; i < points.length; i += 1) {
+    const p = points[i]!;
+    const n = normals[i]!;
+    const half = Math.max(0.2, halfAt(i, p));
+    left.push(`${(p.x + n.x * half).toFixed(2)},${(p.y + n.y * half).toFixed(2)}`);
+    right.push(`${(p.x - n.x * half).toFixed(2)},${(p.y - n.y * half).toFixed(2)}`);
+  }
+  return `M ${left.join(" L ")} L ${right.reverse().join(" L ")} Z`;
+}
+
+function BridgeGlyph({
+  bridge,
+  vertical,
+  index,
+}: {
+  bridge: Rect;
+  vertical: boolean;
+  index: number;
+}) {
+  const { x, y, w, h } = bridge;
+  const cx = x + w / 2;
+  const cy = y + h / 2;
+  const planks = 8;
+  const truss = 7;
   return (
-    <g pointerEvents="none" filter="url(#roadRough)">
-      {/* margem de areia + lâmina d'água: tons de terra e água baixos, com a borda
-          deslocada pelo ruído — o rio deixa de ser uma faixa azul chapada. */}
-      <path
-        d={d}
-        fill="none"
-        stroke="oklch(0.52 0.04 82)"
-        strokeWidth={band.width + 4}
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        opacity="0.34"
-      />
-      <path
-        d={d}
-        fill="none"
-        stroke="oklch(0.26 0.045 226)"
-        strokeWidth={band.width}
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        opacity="0.92"
-      />
-      <path
-        d={d}
-        fill="none"
-        stroke="oklch(0.34 0.055 218)"
-        strokeWidth={band.width * 0.62}
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        opacity="0.8"
-      />
-      {/* realce de correnteza contínuo, deslocado junto com o leito */}
-      <path
-        d={d}
-        fill="none"
-        stroke="oklch(0.5 0.05 210)"
-        strokeWidth={band.width * 0.28}
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        opacity="0.16"
-      />
-      {band.bridges.map((b, i) => {
-        const planks = 7;
+    <g>
+      {/* Acesso de terra nas duas cabeceiras: a ponte não nasce do nada. */}
+      {vertical ? (
+        <>
+          <rect x={x - 4.5} y={cy - 2.2} width={w + 9} height={4.4} fill="oklch(0.44 0.035 78)" opacity="0.72" />
+          <line x1={x - 4.5} y1={cy} x2={x + w + 4.5} y2={cy} stroke="oklch(0.72 0.04 82 / 0.38)" strokeWidth="0.28" strokeDasharray="1.1 1.1" />
+        </>
+      ) : (
+        <>
+          <rect x={cx - 2.2} y={y - 4.5} width={4.4} height={h + 9} fill="oklch(0.44 0.035 78)" opacity="0.72" />
+          <line x1={cx} y1={y - 4.5} x2={cx} y2={y + h + 4.5} stroke="oklch(0.72 0.04 82 / 0.38)" strokeWidth="0.28" strokeDasharray="1.1 1.1" />
+        </>
+      )}
+      {/* Cabeceiras de pedra. */}
+      {vertical ? (
+        <>
+          <rect x={x - 1.1} y={y - 0.8} width={2.4} height={h + 1.6} fill="oklch(0.4 0.02 80)" stroke="oklch(0.16 0.01 70)" strokeWidth="0.35" />
+          <rect x={x + w - 1.3} y={y - 0.8} width={2.4} height={h + 1.6} fill="oklch(0.4 0.02 80)" stroke="oklch(0.16 0.01 70)" strokeWidth="0.35" />
+        </>
+      ) : (
+        <>
+          <rect x={x - 0.8} y={y - 1.1} width={w + 1.6} height={2.4} fill="oklch(0.4 0.02 80)" stroke="oklch(0.16 0.01 70)" strokeWidth="0.35" />
+          <rect x={x - 0.8} y={y + h - 1.3} width={w + 1.6} height={2.4} fill="oklch(0.4 0.02 80)" stroke="oklch(0.16 0.01 70)" strokeWidth="0.35" />
+        </>
+      )}
+      {/* Sombra do tabuleiro sobre a água. */}
+      <rect x={x + 0.7} y={y + 0.9} width={w} height={h} fill="oklch(0 0 0 / 0.28)" />
+      {/* Tabuleiro de madeira. */}
+      <rect x={x} y={y} width={w} height={h} fill="oklch(0.38 0.045 62)" stroke="oklch(0.14 0.01 70)" strokeWidth="0.5" />
+      <rect x={x + 0.35} y={y + 0.35} width={w - 0.7} height={h - 0.7} fill="none" stroke="oklch(0.72 0.05 72 / 0.4)" strokeWidth="0.22" />
+      {/* Tábuas. */}
+      {Array.from({ length: planks }).map((_, p) => {
+        const t = (p + 1) / (planks + 1);
+        return vertical ? (
+          <line key={`plank${index}-${p}`} x1={x + w * t} y1={y + 0.55} x2={x + w * t} y2={y + h - 0.55} stroke="oklch(0.48 0.045 66)" strokeWidth="0.34" />
+        ) : (
+          <line key={`plank${index}-${p}`} x1={x + 0.55} y1={y + h * t} x2={x + w - 0.55} y2={y + h * t} stroke="oklch(0.48 0.045 66)" strokeWidth="0.34" />
+        );
+      })}
+      {/* Guarda-corpo + treliça militar. */}
+      {vertical ? (
+        <>
+          <line x1={x} y1={y + 0.7} x2={x + w} y2={y + 0.7} stroke="oklch(0.14 0.01 70)" strokeWidth="0.55" />
+          <line x1={x} y1={y + h - 0.7} x2={x + w} y2={y + h - 0.7} stroke="oklch(0.14 0.01 70)" strokeWidth="0.55" />
+          {Array.from({ length: truss }).map((_, t) => {
+            const x0 = x + (w * t) / truss;
+            const x1 = x + (w * (t + 0.5)) / truss;
+            const x2 = x + (w * (t + 1)) / truss;
+            return (
+              <path key={`truss${index}-${t}`} d={`M${x0.toFixed(2)},${(y + 1).toFixed(2)} L${x1.toFixed(2)},${(y + h - 1).toFixed(2)} L${x2.toFixed(2)},${(y + 1).toFixed(2)}`} fill="none" stroke="oklch(0.3 0.035 66 / 0.8)" strokeWidth="0.2" />
+            );
+          })}
+        </>
+      ) : (
+        <>
+          <line x1={x + 0.7} y1={y} x2={x + 0.7} y2={y + h} stroke="oklch(0.14 0.01 70)" strokeWidth="0.55" />
+          <line x1={x + w - 0.7} y1={y} x2={x + w - 0.7} y2={y + h} stroke="oklch(0.14 0.01 70)" strokeWidth="0.55" />
+          {Array.from({ length: truss }).map((_, t) => {
+            const y0 = y + (h * t) / truss;
+            const y1 = y + (h * (t + 0.5)) / truss;
+            const y2 = y + (h * (t + 1)) / truss;
+            return (
+              <path key={`truss${index}-${t}`} d={`M${(x + 1).toFixed(2)},${y0.toFixed(2)} L${(x + w - 1).toFixed(2)},${y1.toFixed(2)} L${(x + 1).toFixed(2)},${y2.toFixed(2)}`} fill="none" stroke="oklch(0.3 0.035 66 / 0.8)" strokeWidth="0.2" />
+            );
+          })}
+        </>
+      )}
+      {/* Eixo de travessia: setas nas duas cabeceiras, para ler entrada/saída. */}
+      {vertical ? (
+        <>
+          <line x1={x - 5.5} y1={cy} x2={x + w + 5.5} y2={cy} stroke="oklch(0.9 0.12 88 / 0.5)" strokeWidth="0.26" strokeDasharray="1.1 1.1" />
+          <path d={`M${x - 5.5},${cy} l1.4,-1.1 v2.2 z`} fill="oklch(0.9 0.12 88 / 0.8)" />
+          <path d={`M${x + w + 5.5},${cy} l-1.4,-1.1 v2.2 z`} fill="oklch(0.9 0.12 88 / 0.8)" />
+        </>
+      ) : (
+        <>
+          <line x1={cx} y1={y - 5.5} x2={cx} y2={y + h + 5.5} stroke="oklch(0.9 0.12 88 / 0.5)" strokeWidth="0.26" strokeDasharray="1.1 1.1" />
+          <path d={`M${cx},${y - 5.5} l-1.1,1.4 h2.2 z`} fill="oklch(0.9 0.12 88 / 0.8)" />
+          <path d={`M${cx},${y + h + 5.5} l-1.1,-1.4 h2.2 z`} fill="oklch(0.9 0.12 88 / 0.8)" />
+        </>
+      )}
+      {/* Placa curta: identifica a travessia sem depender só de texto solto. */}
+      {w >= 7 && (
+        <g>
+          <rect x={cx - 3.4} y={y - 2.35} width={6.8} height={1.9} fill="oklch(0.12 0.01 70 / 0.82)" stroke="oklch(0.72 0.06 78 / 0.5)" strokeWidth="0.16" />
+          <text x={cx} y={y - 1.02} textAnchor="middle" fontSize="1.25" fill="oklch(0.88 0.05 82)" fontFamily="monospace" letterSpacing="0.08">PONTE</text>
+        </g>
+      )}
+    </g>
+  );
+}
+
+function RiverCourse({ bands }: { bands: WaterBand[] }) {
+  const raw = buildCoursePoints(bands);
+  if (raw.length < 2) return null;
+  const points = sampleCourse(roundedCourse(raw), 1.6);
+  const normals = courseNormals(points);
+  const width = Math.max(...bands.map((b) => b.width));
+  const phase = raw[0]!.x * 0.07 + raw[0]!.y * 0.05;
+  const widthAt = (i: number) => width * (0.88 + 0.12 * Math.sin(i * 0.17 + phase));
+  // Meandro curto: desloca o eixo visual, mantendo-o dentro da faixa de colisão.
+  const center = points.map((p, i) => {
+    const n = normals[i]!;
+    const s = i * 1.6;
+    const off = Math.sin(s * 0.11 + phase) * 0.55 + Math.sin(s * 0.29 + phase * 1.7) * 0.28;
+    return { x: p.x + n.x * off, y: p.y + n.y * off };
+  });
+  const centerNormals = courseNormals(center);
+  const ribbon = (extra: number) =>
+    courseRibbon(center, centerNormals, (i) => Math.max(0.3, widthAt(i) / 2 + extra));
+  const centerPath = center.map((p, i) => `${i === 0 ? "M" : "L"}${p.x.toFixed(2)},${p.y.toFixed(2)}`).join(" ");
+  const bridges = bands.flatMap((band) => {
+    const vertical = Math.abs(band.to[1] - band.from[1]) >= Math.abs(band.to[0] - band.from[0]);
+    return band.bridges.map((bridge, i) => ({ bridge, vertical, key: `${band.id}-b${i}` }));
+  });
+  const step = Math.max(3, Math.floor(points.length / 26));
+  const rippleIdx = Array.from({ length: Math.floor(points.length / step) }, (_, i) => i * step + 2).filter((i) => i < points.length - 1);
+  const reedIdx = Array.from({ length: Math.floor(points.length / (step * 0.8)) }, (_, i) => i * Math.floor(step * 0.8) + 1).filter((i) => i < points.length - 1);
+  return (
+    <g pointerEvents="none">
+      {/* Vegetação ripária: mancha verde-escura mais larga, quebra a borda artificial. */}
+      <g filter="url(#roadRough)">
+        <path d={ribbon(width * 0.95)} fill="oklch(0.28 0.04 120)" opacity="0.3" />
+        <path d={ribbon(2.8)} fill="oklch(0.52 0.04 82)" opacity="0.42" />
+      </g>
+      {/* Lâmina d'água: borda escura, corpo médio e veio claro. */}
+      <path d={ribbon(0)} fill="oklch(0.2 0.055 228)" opacity="0.96" />
+      <path d={ribbon(-width * 0.2)} fill="oklch(0.29 0.065 220)" opacity="0.9" />
+      <path d={ribbon(-width * 0.38)} fill="oklch(0.38 0.06 212)" opacity="0.62" />
+      <path d={centerPath} fill="none" stroke="oklch(0.64 0.05 205 / 0.2)" strokeWidth="0.18" strokeLinecap="round" />
+      {/* Veios e espumas: traços perpendiculares e linhas de fluxo. */}
+      {rippleIdx.map((i) => {
+        const p = center[i]!;
+        const n = centerNormals[i]!;
+        const half = widthAt(i) * 0.32;
         return (
-          <g key={`bridge${i}`}>
-            <rect
-              x={b.x}
-              y={b.y}
-              width={b.w}
-              height={b.h}
-              fill="oklch(0.34 0.03 72)"
-              stroke="oklch(0.12 0.01 70)"
-              strokeWidth="0.45"
-            />
-            {Array.from({ length: planks }).map((_, p) => {
-              const t = (p + 1) / (planks + 1);
-              return vertical ? (
-                <line
-                  key={`plank${p}`}
-                  x1={b.x + b.w * t}
-                  y1={b.y + 0.4}
-                  x2={b.x + b.w * t}
-                  y2={b.y + b.h - 0.4}
-                  stroke="oklch(0.46 0.035 68)"
-                  strokeWidth="0.32"
-                />
-              ) : (
-                <line
-                  key={`plank${p}`}
-                  x1={b.x + 0.4}
-                  y1={b.y + b.h * t}
-                  x2={b.x + b.w - 0.4}
-                  y2={b.y + b.h * t}
-                  stroke="oklch(0.46 0.035 68)"
-                  strokeWidth="0.32"
-                />
-              );
-            })}
-            {/* guarda-corpo nas duas bordas do tabuleiro */}
-            {vertical ? (
-              <>
-                <line
-                  x1={b.x}
-                  y1={b.y + 0.6}
-                  x2={b.x + b.w}
-                  y2={b.y + 0.6}
-                  stroke="oklch(0.16 0.01 70)"
-                  strokeWidth="0.5"
-                />
-                <line
-                  x1={b.x}
-                  y1={b.y + b.h - 0.6}
-                  x2={b.x + b.w}
-                  y2={b.y + b.h - 0.6}
-                  stroke="oklch(0.16 0.01 70)"
-                  strokeWidth="0.5"
-                />
-              </>
-            ) : (
-              <>
-                <line
-                  x1={b.x + 0.6}
-                  y1={b.y}
-                  x2={b.x + 0.6}
-                  y2={b.y + b.h}
-                  stroke="oklch(0.16 0.01 70)"
-                  strokeWidth="0.5"
-                />
-                <line
-                  x1={b.x + b.w - 0.6}
-                  y1={b.y}
-                  x2={b.x + b.w - 0.6}
-                  y2={b.y + b.h}
-                  stroke="oklch(0.16 0.01 70)"
-                  strokeWidth="0.5"
-                />
-              </>
-            )}
+          <line
+            key={`ripple${i}`}
+            x1={p.x + n.x * half}
+            y1={p.y + n.y * half}
+            x2={p.x - n.x * half}
+            y2={p.y - n.y * half}
+            stroke="oklch(0.74 0.04 205 / 0.22)"
+            strokeWidth="0.16"
+            strokeLinecap="round"
+          />
+        );
+      })}
+      {rippleIdx.filter((_, i) => i % 3 === 0).map((i) => {
+        const p = center[i]!;
+        const n = centerNormals[i]!;
+        const half = widthAt(i) * 0.18;
+        return (
+          <line
+            key={`flow${i}`}
+            x1={p.x + n.x * half - n.y * 1.2}
+            y1={p.y + n.y * half + n.x * 1.2}
+            x2={p.x + n.x * half + n.y * 1.2}
+            y2={p.y + n.y * half - n.x * 1.2}
+            stroke="oklch(0.78 0.03 200 / 0.28)"
+            strokeWidth="0.14"
+            strokeLinecap="round"
+          />
+        );
+      })}
+      {/* Juncos alternados nas margens. */}
+      {reedIdx.map((i, k) => {
+        const p = center[i]!;
+        const n = centerNormals[i]!;
+        const side = k % 2 ? 1 : -1;
+        const half = widthAt(i) / 2 + 0.45;
+        const bx = p.x + n.x * half * side;
+        const by = p.y + n.y * half * side;
+        return (
+          <g key={`reed${i}`}>
+            <line x1={bx} y1={by} x2={bx + n.x * 0.75 * side + n.y * 0.18} y2={by + n.y * 0.75 * side - n.x * 0.18} stroke="oklch(0.36 0.07 118 / 0.6)" strokeWidth="0.14" strokeLinecap="round" />
+            <line x1={bx + n.x * 0.12} y1={by + n.y * 0.12} x2={bx + n.x * 0.55 * side - n.y * 0.22} y2={by + n.y * 0.55 * side + n.x * 0.22} stroke="oklch(0.42 0.06 110 / 0.5)" strokeWidth="0.12" strokeLinecap="round" />
           </g>
         );
       })}
+      {/* Bancos de areia e pedras: quebram a repetição do canal. */}
+      {rippleIdx.filter((_, i) => i % 5 === 0).map((i) => {
+        const p = center[i]!;
+        const n = centerNormals[i]!;
+        const side = i % 10 === 0 ? 1 : -1;
+        const half = widthAt(i) * 0.24;
+        return (
+          <ellipse
+            key={`bar${i}`}
+            cx={p.x + n.x * half * side}
+            cy={p.y + n.y * half * side}
+            rx={1.1}
+            ry={0.5}
+            fill="oklch(0.64 0.05 82 / 0.38)"
+          />
+        );
+      })}
+      {bridges.map(({ bridge, vertical, key }) => (
+        <BridgeGlyph key={key} bridge={bridge} vertical={vertical} index={key.length} />
+      ))}
     </g>
+  );
+}
+
+function RiverCourseGlyph({ bands }: { bands: WaterBand[] }) {
+  const groups = new Map<string, WaterBand[]>();
+  for (const band of bands) {
+    const key = band.course ?? band.id;
+    const list = groups.get(key) ?? [];
+    list.push(band);
+    groups.set(key, list);
+  }
+  return (
+    <>
+      {[...groups.entries()].map(([key, group]) => (
+        <RiverCourse key={key} bands={group} />
+      ))}
+    </>
   );
 }
 
@@ -834,11 +1051,17 @@ function BattleMinimap({
   focus,
   hiddenSide,
   onFocus,
+  cam,
+  stageW,
+  stageH,
 }: {
   state: BattleState;
   focus: CameraFocus | null;
   hiddenSide?: Side | null;
   onFocus: (x: number, y: number) => void;
+  cam?: Camera;
+  stageW?: number;
+  stageH?: number;
 }) {
   const W = 168;
   const H = Math.round((W * WORLD_H) / WORLD_W);
@@ -853,6 +1076,23 @@ function BattleMinimap({
   const vh = (WORLD_H / zoom) * (H / WORLD_H);
   const vx = sx(focus?.x ?? WORLD_W / 2) - vw / 2;
   const vy = sy(focus?.y ?? WORLD_H / 2) - vh / 2;
+  // O recorte da câmera no minimapa é um POLÍGONO, não um retângulo: em retrato o
+  // campo gira 90° e o viewport real fica inclinado no mapa norte-acima. Antes o
+  // retângulo fixo mentia a área visível e reforçava a leitura de "linha vertical".
+  const viewport =
+    cam && stageW && stageH
+      ? (
+          [
+            [0, 0],
+            [stageW, 0],
+            [stageW, stageH],
+            [0, stageH],
+          ] as Array<[number, number]>
+        ).map(([px, py]) => {
+          const w = stageToWorld(cam, px, py);
+          return `${sx(w.x).toFixed(1)},${sy(w.y).toFixed(1)}`;
+        })
+      : null;
   const handleClick = (e: ReactPointerEvent<SVGSVGElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
     if (!rect.width || !rect.height) return;
@@ -869,7 +1109,37 @@ function BattleMinimap({
       className="block h-auto w-full cursor-crosshair border border-border/80 bg-background/90 shadow-lg"
       onPointerDown={handleClick}
     >
+      <defs>
+        <clipPath id="minimap-clip">
+          <rect width={W} height={H} rx="2" />
+        </clipPath>
+      </defs>
       <rect width={W} height={H} fill="oklch(0.1 0.01 80)" />
+      {/* RIO: o mesmo curso do mapa grande, para o minimapa não mentir a geografia. */}
+      {(state.config.arena.water ?? []).map((w) => (
+        <line
+          key={`mini-${w.id}`}
+          x1={sx(w.from[0])}
+          y1={sy(w.from[1])}
+          x2={sx(w.to[0])}
+          y2={sy(w.to[1])}
+          stroke="oklch(0.46 0.075 222)"
+          strokeWidth={Math.max(1, (w.width / WORLD_W) * W)}
+          strokeLinecap="round"
+        />
+      ))}
+      {(state.config.arena.water ?? []).flatMap((w) =>
+        w.bridges.map((b, i) => (
+          <rect
+            key={`mini-${w.id}-b${i}`}
+            x={sx(b.x)}
+            y={sy(b.y)}
+            width={Math.max(1.2, (b.w / WORLD_W) * W)}
+            height={Math.max(1.2, (b.h / WORLD_H) * H)}
+            fill="oklch(0.68 0.09 78)"
+          />
+        )),
+      )}
       {/* ESTRADAS: a malha viária do módulo aparece no minimapa — é por ela que
           a tropa marcha, então o jogador lê o avanço como quem lê um mapa. */}
       {(state.config.arena.roads ?? []).map((road) => (
@@ -936,16 +1206,27 @@ function BattleMinimap({
           strokeWidth="0.6"
         />
       )}
-      {zoom > 1 && (
-        <rect
-          x={vx}
-          y={vy}
-          width={vw}
-          height={vh}
-          fill="none"
+      {viewport ? (
+        <polygon
+          points={viewport.join(" ")}
+          fill="var(--primary)"
+          fillOpacity="0.08"
           stroke="var(--primary)"
           strokeWidth={1.2}
+          clipPath="url(#minimap-clip)"
         />
+      ) : (
+        zoom > 1 && (
+          <rect
+            x={vx}
+            y={vy}
+            width={vw}
+            height={vh}
+            fill="none"
+            stroke="var(--primary)"
+            strokeWidth={1.2}
+          />
+        )
       )}
     </svg>
   );
@@ -971,6 +1252,7 @@ export function BattleArena({
   onGrenadeTarget,
   onDriveHero,
   onCameraModeChange,
+  hudTopInset = HUD_TOP_INSET,
 }: Props) {
   const svgRef = useRef<SVGSVGElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
@@ -987,12 +1269,82 @@ export function BattleArena({
   // Quando o jogador entra num módulo ou arrasta/pinça, a câmera para de seguir o
   // chanceler automaticamente — ele está explorando outro bloco.
   const [freeLook, setFreeLook] = useState(false);
+  // SETOR ABERTO: a vista individual é um recorte do MESMO mundo, não um mapa novo.
+  // `null` = mapa macro/close do chanceler; 0..4 = M1..M5 em tela cheia.
+  const [sectorIndex, setSectorIndex] = useState<number | null>(null);
   const [moduleIntro, setModuleIntro] = useState<{ label: string; name: string } | null>(null);
   const heroUnit = allyUnits.find((u) => u.alive && u.hero);
   const [cameraFocus, setCameraFocus] = useState<CameraFocus | null>(() => {
     const h = state[ally].units.find((u) => u.alive && u.hero);
     return h ? { x: h.x, y: h.y, zoom: MACRO_ZOOM } : null;
   });
+  // CÂMERA ANIMADA: trocar de modo/setor com um corte seco fazia o campo "pular" e
+  // o jogador perdia a referência de onde estava. O foco de desenho persegue o alvo
+  // em ~360 ms; pan/zoom e o acompanhamento do chanceler continuam instantâneos.
+  const [displayFocus, setDisplayFocus] = useState<CameraFocus | null>(cameraFocus);
+  const displayFocusRef = useRef<CameraFocus | null>(cameraFocus);
+  const cameraTweenRef = useRef<number | null>(null);
+  const cameraModeRef = useRef(cameraMode);
+  const cameraSectorRef = useRef(sectorIndex);
+  useEffect(() => {
+    const jumped = cameraModeRef.current !== cameraMode || cameraSectorRef.current !== sectorIndex;
+    cameraModeRef.current = cameraMode;
+    cameraSectorRef.current = sectorIndex;
+    if (jumped) return;
+    if (cameraTweenRef.current !== null) return;
+    displayFocusRef.current = cameraFocus;
+    setDisplayFocus(cameraFocus);
+  }, [cameraFocus, cameraMode, sectorIndex]);
+  useEffect(() => {
+    const from = displayFocusRef.current;
+    const to = cameraFocus;
+    if (!from || !to) {
+      displayFocusRef.current = to;
+      setDisplayFocus(to);
+      return;
+    }
+    const fromZoom = from.zoom ?? 1;
+    const toZoom = to.zoom ?? 1;
+    if (
+      Math.abs(from.x - to.x) < 0.01 &&
+      Math.abs(from.y - to.y) < 0.01 &&
+      Math.abs(fromZoom - toZoom) < 0.01
+    )
+      return;
+    const start = typeof performance !== "undefined" ? performance.now() : Date.now();
+    const reduceMotion =
+      typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const duration = reduceMotion ? 0 : 360;
+    const step = (now: number) => {
+      const t = Math.min(1, Math.max(0, (now - start) / duration));
+      const e = 1 - Math.pow(1 - t, 3);
+      const next = {
+        x: from.x + (to.x - from.x) * e,
+        y: from.y + (to.y - from.y) * e,
+        zoom: fromZoom + (toZoom - fromZoom) * e,
+      };
+      displayFocusRef.current = next;
+      setDisplayFocus(next);
+      if (t < 1) cameraTweenRef.current = requestAnimationFrame(step);
+      else {
+        cameraTweenRef.current = null;
+        displayFocusRef.current = to;
+        setDisplayFocus(to);
+      }
+    };
+    if (cameraTweenRef.current !== null) cancelAnimationFrame(cameraTweenRef.current);
+    cameraTweenRef.current = requestAnimationFrame(step);
+    return () => {
+      if (cameraTweenRef.current !== null) {
+        cancelAnimationFrame(cameraTweenRef.current);
+        cameraTweenRef.current = null;
+      }
+    };
+    // O alvo é lido no instante da troca de modo/setor; pan e zoom não reanimam.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cameraMode, sectorIndex]);
   // ARRASTAR O MAPA: um toque sem deslocamento continua sendo ordem/seleção; a partir
   // de alguns pixels o gesto vira PAN da câmera. É o que permite explorar o teatro
   // aproximado sem voltar ao mapa inteiro.
@@ -1020,7 +1372,8 @@ export function BattleArena({
       if (now - last > 120) {
         last = now;
         const hero = state[ally].units.find((u) => u.alive && u.hero);
-        if (hero) setCameraFocus({ x: hero.x, y: hero.y, zoom: MICRO_ZOOM });
+        if (hero)
+          setCameraFocus((f) => ({ x: hero.x, y: hero.y, zoom: f?.zoom ?? TACTICAL_ZOOM }));
         else {
           setCameraFocus(null);
           setCameraMode("macro");
@@ -1049,15 +1402,55 @@ export function BattleArena({
     return blue > red ? "aliado" : red > blue ? "inimigo" : "contestado";
   };
   const focusModule = (index: number) => {
-    const g = MODULE_GROUPS[index]!;
+    const bounds = sectorBounds(index);
     onCancelOperation?.();
     onSelectUnit(null);
     setFreeLook(true);
+    setSectorIndex(index);
     setCameraMode("micro");
-    setCameraFocus({ x: g.focusX, y: g.focusY, zoom: MODULE_ZOOM });
+    setCameraFocus({ x: (bounds.west + bounds.east) / 2, y: WORLD_H / 2, zoom: SECTOR_ZOOM });
     onCameraModeChange?.("micro");
-    setModuleIntro({ label: g.label, name: g.name });
+    // Sem cartão de módulo sobre o terreno: o recorte e a ponte já dizem onde o
+    // jogador está. O nome do setor fica no painel de câmera, fora do terreno.
+    setModuleIntro(null);
   };
+  // PROGRESSÃO GEOGRÁFICA: quando o chanceler cruza uma ponte e muda de coluna, a
+  // câmera abre o setor seguinte. Não é um botão de "próxima região": a troca só
+  // acontece depois de uma travessia real pelo tabuleiro.
+  const heroSector = heroUnit
+    ? Math.max(0, Math.min(MODULE_GROUPS.length - 1, Math.floor(heroUnit.x / (WORLD_W / MODULE_GROUPS.length))))
+    : null;
+  const lastHeroSector = useRef<number | null>(null);
+  const pendingSector = useRef<number | null>(null);
+  useEffect(() => {
+    if (sectorIndex === null || heroSector === null) return;
+    const onBridge = (state.config.arena.water ?? []).some((band) =>
+      band.bridges.some(
+        (b) =>
+          heroUnit !== undefined &&
+          heroUnit.x >= b.x &&
+          heroUnit.x <= b.x + b.w &&
+          heroUnit.y >= b.y &&
+          heroUnit.y <= b.y + b.h,
+      ),
+    );
+    const previous = lastHeroSector.current;
+    lastHeroSector.current = heroSector;
+    // Mudou de coluna pisando no tabuleiro: a travessia está em curso. A vista
+    // continua na origem até a tropa sair da ponte e firmar pé no setor novo.
+    if (previous !== null && previous !== heroSector) {
+      pendingSector.current = onBridge ? heroSector : null;
+      return;
+    }
+    if (pendingSector.current !== null && !onBridge) {
+      const target = pendingSector.current;
+      pendingSector.current = null;
+      focusModule(target);
+    }
+    // `focusModule` é recriado a cada render; incluí-lo reiniciaria o efeito a
+    // cada tick de combate. As dependências abaixo cobrem a posição e o setor.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [heroSector, sectorIndex, heroUnit?.x, heroUnit?.y]);
   useEffect(() => {
     if (!moduleIntro) return;
     const timer = window.setTimeout(() => setModuleIntro(null), 2600);
@@ -1065,13 +1458,14 @@ export function BattleArena({
   }, [moduleIntro]);
 
   const chooseCameraMode = (mode: CameraMode) => {
+    setSectorIndex(null);
     if (mode === "micro") {
       const hero = state[ally].units.find((u) => u.alive && u.hero);
       if (!hero) return;
       onCancelOperation?.();
       onSelectUnit(null);
       setFreeLook(false);
-      setCameraFocus({ x: hero.x, y: hero.y, zoom: MICRO_ZOOM });
+      setCameraFocus({ x: hero.x, y: hero.y, zoom: TACTICAL_ZOOM });
     } else {
       // Macro não volta ao mapa inteiro: recentra no chanceler, já aproximado.
       const hero = state[ally].units.find((u) => u.alive && u.hero);
@@ -1084,6 +1478,29 @@ export function BattleArena({
     setCameraMode(mode);
     onCameraModeChange?.(mode);
   };
+  // ATALHOS DE SETOR: com um módulo aberto, ←/→ troca de módulo e Esc volta ao
+  // comando do chanceler. Não captura teclas enquanto o jogador digita.
+  useEffect(() => {
+    if (sectorIndex === null) return;
+    const onKey = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (target && /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName)) return;
+      if (event.key === "ArrowLeft") {
+        event.preventDefault();
+        focusModule(Math.max(0, sectorIndex - 1));
+      } else if (event.key === "ArrowRight") {
+        event.preventDefault();
+        focusModule(Math.min(MODULE_GROUPS.length - 1, sectorIndex + 1));
+      } else if (event.key === "Escape") {
+        event.preventDefault();
+        chooseCameraMode("macro");
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+    // As funções leem o estado atual; o efeito é rearmado quando o setor muda.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sectorIndex]);
   useEffect(() => {
     if (!grenadeMode) return;
     // Mirar granada no micro é atirar no escuro: armar abre o MACRO na hora.
@@ -1133,8 +1550,38 @@ export function BattleArena({
     stageW,
     stageH,
     arenaView,
-    cameraFocus ?? undefined,
-    cameraMode !== "micro",
+    displayFocus ?? cameraFocus ?? undefined,
+    sectorIndex === null,
+    hudTopInset,
+  );
+  // RECORTE DO SETOR: a vista individual é o mesmo mundo, limitado à coluna do
+  // módulo + cabeceira da ponte. Fora do recorte fica o fundo do palco, nunca os
+  // outros setores. O polígono é calculado na mesma projeção da câmera.
+  const sectorClip = sectorIndex === null ? null : sectorBounds(sectorIndex);
+  // Fundo do modo setor: o MESMO terreno do setor, ampliado, desfocado e escurecido,
+  // preenche as laterais. Não mostra outros módulos nem deixa faixas pretas vazias.
+  const coverFocus = displayFocus ?? cameraFocus;
+  const camCover =
+    sectorIndex !== null && coverFocus
+      ? cameraFor(stageW, stageH, arenaView, { ...coverFocus, zoom: 3.2 }, false, hudTopInset)
+      : null;
+  const sectorClipPoints = sectorClip
+    ? [
+        projectPoint(cam, sectorClip.west, 0),
+        projectPoint(cam, sectorClip.east, 0),
+        projectPoint(cam, sectorClip.east, WORLD_H),
+        projectPoint(cam, sectorClip.west, WORLD_H),
+      ]
+        .map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`)
+        .join(" ")
+    : null;
+  // ESCALA DE LEITURA DAS PEÇAS: o mesmo soldado precisa ser reconhecível no mapa
+  // aberto e no close. Nos zooms baixos (principalmente no celular em pé, onde o mundo
+  // encolhe para caber) o glifo ganha um reforço de até 55%; no close o reforço cai a 1
+  // e o tamanho volta a ser puramente geográfico. Não altera raio, alcance nem dano.
+  const unitViewScale = Math.max(
+    1,
+    Math.min(1.55, 13 / Math.max(1, cameraScale(cam))),
   );
   const arena = state.config.arena;
   const ground = GROUND_BY_TERRAIN[arena.terrain] ?? DEFAULT_GROUND;
@@ -1168,7 +1615,8 @@ export function BattleArena({
       rect.height,
       arenaView,
       cameraFocus ?? undefined,
-      cameraMode !== "micro",
+      sectorIndex === null,
+      hudTopInset,
     );
     return stageToWorld(live, clientX - rect.left, clientY - rect.top);
   };
@@ -1267,11 +1715,23 @@ export function BattleArena({
     e.preventDefault();
     const f = cameraFocus ?? { x: WORLD_W / 2, y: WORLD_H / 2, zoom: 1 };
     const factor = e.deltaY < 0 ? 1.12 : 1 / 1.12;
-    setCameraFocus({
-      x: f.x,
-      y: f.y,
-      zoom: Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, (f.zoom ?? 1) * factor)),
-    });
+    const oldZoom = f.zoom ?? 1;
+    const nextZoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, oldZoom * factor));
+    // A roda é intervenção do jogador: para de seguir o chanceler (senão o efeito de
+    // follow repunha o zoom a cada 120 ms e a aproximação "voltava sozinha").
+    setFreeLook(true);
+    // Ancoragem no cursor: o ponto do mundo sob o ponteiro continua sob o ponteiro.
+    const anchor = toArenaCoords(e.clientX, e.clientY);
+    if (anchor && nextZoom !== oldZoom) {
+      const k = oldZoom / nextZoom;
+      setCameraFocus({
+        x: anchor.x + (f.x - anchor.x) * k,
+        y: anchor.y + (f.y - anchor.y) * k,
+        zoom: nextZoom,
+      });
+    } else {
+      setCameraFocus({ x: f.x, y: f.y, zoom: nextZoom });
+    }
   };
 
   const handlePointer = (e: ReactPointerEvent<SVGSVGElement>) => {
@@ -1391,7 +1851,8 @@ export function BattleArena({
             rect.height,
             arenaView,
             cameraFocus ?? undefined,
-            cameraMode !== "micro",
+            sectorIndex === null,
+            hudTopInset,
           ),
         );
     }
@@ -1453,22 +1914,19 @@ export function BattleArena({
   // congelar a leitura macro numa versão antiga do exército.
   const units = [...state.blue.units, ...state.red.units];
   const micro = cameraMode === "micro";
-  const microCenter = cameraFocus ?? (heroUnit ? { x: heroUnit.x, y: heroUnit.y } : null);
   // NÉVOA DE GUERRA: o terço inimigo começa fora do mapa tático. A base e as tropas
   // vermelhas só entram na leitura quando uma força azul cruza a linha ou toma um
   // território do outro lado. O motor continua simulando tudo.
   // MAPA ABERTO: o teatro inteiro fica visível desde o início. A névoa escura
   // escondia a base inimiga e dava a impressão de que as tropas nasciam do nada.
   const fog = false;
-  const visibleUnits = units.filter((u) => {
-    if (micro) {
-      if (!u.alive) return false;
-      if (!microCenter) return false;
-      if (Math.hypot(u.x - microCenter.x, u.y - microCenter.y) > MICRO_RADIUS) return false;
-    }
-    if (fog && u.side === foe && u.x >= ENEMY_ZONE_X) return false;
-    return true;
-  });
+  // O MESMO conjunto de unidades nos dois modos. O recorte antigo por raio escondia
+  // quase todo o pelotão no APROXIMAR e fazia o campo tático parecer vazio. Agora a
+  // câmera é que recorta (o que estiver fora da tela simplesmente não aparece), e a
+  // ordenação por Y dá profundidade: quem está mais ao sul é desenhado por cima.
+  const visibleUnits = units
+    .filter((u) => u.alive && !(fog && u.side === foe && u.x >= ENEMY_ZONE_X))
+    .sort((a, b) => a.y - b.y || a.x - b.x);
   const visibleAllyUnits = visibleUnits.filter((u) => u.side === ally);
   const visibleFoeUnits = visibleUnits.filter((u) => u.side === foe);
   const selected = units.find((u) => u.id === selectedUnitId) ?? null;
@@ -1657,7 +2115,7 @@ export function BattleArena({
             baixo das rotas/territórios, com os tabuleiros por cima da lâmina. */}
         <g opacity={groundArt ? 0.9 : 1}>
           {arena.water?.length ? (
-            arena.water.map((w) => <WaterBandGlyph key={w.id} band={w} />)
+            <RiverCourseGlyph bands={arena.water} />
           ) : (
             <RiverGlyph terrain={arena.terrain} />
           )}
@@ -1730,6 +2188,35 @@ export function BattleArena({
   const selectedUnit = selectedUnitId
     ? (allyUnits.find((u) => u.id === selectedUnitId) ?? null)
     : null;
+  // PRÉVIA DA ORDEM: mostra para onde a tropa selecionada foi mandada. Quando o
+  // motor já travou uma ponte, a linha passa pelo vão e o tabuleiro acende — o
+  // jogador entende o desvio em vez de achar que a tropa vai atravessar a água.
+  const selectedGoal =
+    selectedUnit && selectedUnit.goalX != null && selectedUnit.goalY != null
+      ? { x: selectedUnit.goalX, y: selectedUnit.goalY }
+      : null;
+  const selectedBridge = (() => {
+    const lock = selectedUnit?.bridgeLock;
+    if (!lock) return null;
+    const [bandId, rawIndex] = lock.split(":");
+    const band = arena.water?.find((w) => w.id === bandId);
+    const bridge = band?.bridges[Number(rawIndex)];
+    return band && bridge ? { ...bridge, band } : null;
+  })();
+  const selectedRoute =
+    selectedUnit && selectedGoal
+      ? [
+          { x: selectedUnit.x, y: selectedUnit.y },
+          ...(selectedBridge
+            ? [{ x: selectedBridge.x + selectedBridge.w / 2, y: selectedBridge.y + selectedBridge.h / 2 }]
+            : []),
+          selectedGoal,
+        ]
+      : null;
+  const selectedGoalVisible =
+    selectedUnit && selectedGoal
+      ? Math.hypot(selectedGoal.x - selectedUnit.x, selectedGoal.y - selectedUnit.y) > 1.2
+      : false;
   const selectedTroopSize = selectedGroup
     ? allyUnits.filter((u) => u.alive && u.groupId === selectedGroup).length
     : 0;
@@ -1851,7 +2338,7 @@ export function BattleArena({
             "radial-gradient(circle at 50% 42%, oklch(0.19 0.012 82) 0%, oklch(0.09 0.008 80) 68%, oklch(0.05 0.006 80) 100%)",
         }}
       />
-      {micro && heroUnit && (
+      {micro && heroUnit && sectorIndex === null && (
         <div className="pointer-events-none absolute left-3 top-32 z-30 rounded-r-sm border-l border-primary/60 bg-background/55 px-2 py-1 backdrop-blur-[2px]">
           <p className="font-mono text-[8px] uppercase tracking-[0.26em] text-primary">
             Visão tática · 2D
@@ -1862,7 +2349,7 @@ export function BattleArena({
           </p>
         </div>
       )}
-      {micro && !heroUnit && (
+      {micro && !heroUnit && sectorIndex === null && (
         <>
           {/* MICRO: recorte do mesmo mapa 2D no setor do chanceler. */}
           <div
@@ -1888,16 +2375,41 @@ export function BattleArena({
         data-camera-zoom={cameraFocus?.zoom ?? 1}
         className="relative flex h-full w-full items-center justify-center overflow-hidden"
       >
+        {sectorIndex !== null && camCover && (
+          <>
+            <div
+              aria-hidden
+              className="pointer-events-none absolute inset-0 z-0 overflow-hidden"
+              style={{ filter: "blur(9px) saturate(0.72) brightness(0.4)" }}
+            >
+              <svg
+                viewBox={`0 0 ${stageW} ${stageH}`}
+                preserveAspectRatio="xMidYMid slice"
+                className="h-full w-full"
+              >
+                <g transform={cameraMatrix2d(camCover)}>{groundLayer}</g>
+              </svg>
+            </div>
+            <div
+              aria-hidden
+              className="pointer-events-none absolute inset-0 z-0"
+              style={{
+                background:
+                  "radial-gradient(circle at 50% 48%, transparent 28%, rgba(3,5,4,0.38) 62%, rgba(3,5,4,0.78) 100%)",
+              }}
+            />
+          </>
+        )}
         {/* A câmera é uma MATRIZ do SVG (escala uniforme + giro em retrato), aplicada ao
             grupo da cena. O `viewBox` é o palco em pixels de layout, então o encaixe é 1:1
             e nada é esticado. O toque usa o inverso da mesma matriz. */}
         <svg
           ref={svgRef}
           viewBox={`0 0 ${stageW} ${stageH}`}
-          preserveAspectRatio="xMidYMid meet"
+          preserveAspectRatio="xMidYMid slice"
           shapeRendering="geometricPrecision"
           className={cn(
-            "h-full w-full touch-none select-none",
+            "relative z-[1] h-full w-full touch-none select-none",
             panning
               ? "cursor-grabbing"
               : operationActive || grenadeMode
@@ -1935,6 +2447,11 @@ export function BattleArena({
           }}
         >
           <defs>
+            {sectorClipPoints && (
+              <clipPath id="sector-clip" clipPathUnits="userSpaceOnUse">
+                <polygon points={sectorClipPoints} />
+              </clipPath>
+            )}
             {/* Metades de influência: um TINTO radial nos cantos das bases (aliada a
                 noroeste, inimiga a sudeste) em vez de uma faixa chapada que dividia o
                 mapa ao meio. O centro do teatro fica neutro — como terreno disputado. */}
@@ -2051,6 +2568,7 @@ export function BattleArena({
           {/* O campo inteiro é desenhado em coordenadas do mundo. A câmera (afim +
             inclinação achatada em Y) vai NESTE grupo, em espaço de mundo. A cena toda —
             terreno, territórios, estruturas, unidades, projéteis e efeitos — vive aqui. */}
+          <g clipPath={sectorClipPoints ? "url(#sector-clip)" : undefined}>
           <g transform={cameraMatrix2d(cam)}>
             {/* ESPESSURA DA MESA: uma laje escura deslocada para baixo dá ao campo o
                 volume de uma mesa de guerra física, em vez de um retângulo flutuando. */}
@@ -2230,6 +2748,58 @@ export function BattleArena({
                 <EffectGlyph key={e.id} effect={e} cam={cam} />
               ))}
 
+            {/* PRÉVIA DA ORDEM DA TROPA SELECIONADA: linha de intenção até o
+                destino, com a ponte travada em destaque quando a rota desvia pelo
+                rio. Fica abaixo das unidades para não esconder o combate. */}
+            {selectedRoute && selectedGoal && (
+              <g pointerEvents="none" data-testid="selected-route">
+                {selectedBridge && (
+                  <rect
+                    x={selectedBridge.x - 0.8}
+                    y={selectedBridge.y - 0.8}
+                    width={selectedBridge.w + 1.6}
+                    height={selectedBridge.h + 1.6}
+                    fill="var(--primary)"
+                    fillOpacity={0.09}
+                    stroke="var(--primary)"
+                    strokeWidth={0.5}
+                    strokeDasharray="1.1 0.8"
+                    opacity={0.9}
+                  />
+                )}
+                <polyline
+                  points={selectedRoute.map((p) => `${p.x},${p.y}`).join(" ")}
+                  fill="none"
+                  stroke="var(--primary)"
+                  strokeWidth={0.32}
+                  strokeDasharray="1.7 1.3"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  opacity={0.62}
+                />
+                {selectedGoalVisible && (
+                  <g transform={`translate(${selectedGoal.x} ${selectedGoal.y})`}>
+                    <circle r={2.1} fill="none" stroke="var(--primary)" strokeWidth={0.32} opacity={0.75} />
+                    <circle r={0.55} fill="var(--primary)" opacity={0.9} />
+                    <line x1={0} y1={-1.7} x2={0} y2={-5.1} stroke="var(--primary)" strokeWidth={0.3} opacity={0.8} />
+                    <path d="M0,-5.1 L2.5,-4.3 L0,-3.5 Z" fill="var(--primary)" opacity={0.85} />
+                    <text
+                      y={-6.2}
+                      transform={uprightText(cam, 0, -6.2)}
+                      textAnchor="middle"
+                      fill="var(--primary)"
+                      fontFamily="var(--font-mono)"
+                      fontSize="1.9"
+                      letterSpacing="0.22"
+                      opacity={0.78}
+                    >
+                      DESTINO
+                    </text>
+                  </g>
+                )}
+              </g>
+            )}
+
             {/* Unidades */}
             {visibleUnits.map((u) => {
               const dim = u.side === foe && !u.seen[ally] && u.revealed <= 0;
@@ -2247,6 +2817,7 @@ export function BattleArena({
                   dim={dim}
                   allySide={ally}
                   cam={cam}
+                  viewScale={unitViewScale}
                   motion={p?.spd ?? 0}
                   clock={state.t}
                 />
@@ -2272,8 +2843,10 @@ export function BattleArena({
                 <TerritoryMacroBadge key={`macro-${t.id}`} territory={t} state={state} cam={cam} />
               ))}
 
-            {/* PORTÕES DOS MÓDULOS: as colunas são separadas por uma linha de
-                controle. Fechado = parede vermelha; aberto = passagem aliada. */}
+            {/* PORTÕES DOS MÓDULOS: marcas CURTAS no topo/base e um losango no centro.
+                A linha vertical contínua que existia aqui corria exatamente sobre o rio
+                e lia como borda de painel (a "linha azul gigante"); a marca curta mantém
+                a divisão tática sem desenhar uma cerca no meio do terreno. */}
             {!micro &&
               [1, 2, 3, 4].map((i) => {
                 const x = (WORLD_W / MODULE_GROUPS.length) * i;
@@ -2291,11 +2864,19 @@ export function BattleArena({
                       x1={x}
                       y1={2}
                       x2={x}
+                      y2={8}
+                      stroke={tone}
+                      strokeWidth={0.28}
+                      opacity={0.7}
+                    />
+                    <line
+                      x1={x}
+                      y1={WORLD_H - 8}
+                      x2={x}
                       y2={WORLD_H - 2}
                       stroke={tone}
-                      strokeWidth={0.18}
-                      strokeDasharray="1.4 1.2"
-                      opacity={0.45}
+                      strokeWidth={0.28}
+                      opacity={0.7}
                     />
                     <polygon
                       points={`${x},${WORLD_H / 2 - 1.6} ${x + 1.4},${WORLD_H / 2} ${x},${
@@ -2417,9 +2998,32 @@ export function BattleArena({
               </g>
             )}
           </g>
+          </g>
         </svg>
+        {sectorClipPoints && (
+          <svg
+            aria-hidden
+            className="pointer-events-none absolute inset-0 z-10 h-full w-full"
+            viewBox={`0 0 ${stageW} ${stageH}`}
+            preserveAspectRatio="xMidYMid slice"
+          >
+            <polygon
+              points={sectorClipPoints}
+              fill="none"
+              stroke="oklch(0.78 0.1 85 / 0.45)"
+              strokeWidth="1.4"
+            />
+            <polygon
+              points={sectorClipPoints}
+              fill="none"
+              stroke="oklch(0.05 0.01 80 / 0.65)"
+              strokeWidth="4"
+              strokeDasharray="1 3"
+            />
+          </svg>
+        )}
 
-        {fog &&
+        {fog && sectorIndex === null &&
           (() => {
             const p = projectPoint(cam, ENEMY_ZONE_X + (WORLD_W - ENEMY_ZONE_X) / 2, WORLD_H / 2);
             return (
@@ -2513,6 +3117,49 @@ export function BattleArena({
 
       {/* CÂMERA: MACRO e MICRO são o mesmo mapa 2D; o minimapa é o atalho de navegação. */}
       <div className="pointer-events-none absolute right-2 top-32 z-30 flex w-44 flex-col items-end gap-1">
+        {sectorIndex !== null && (
+          <div
+            data-testid="sector-chip"
+            className="w-full border border-primary/45 bg-background/85 px-1.5 py-1 text-center shadow-lg backdrop-blur-sm"
+          >
+            <span className="font-mono text-[9px] font-bold uppercase tracking-[0.18em] text-primary">
+              {MODULE_GROUPS[sectorIndex]!.label} · {MODULE_GROUPS[sectorIndex]!.name}
+            </span>
+            <span className="block font-mono text-[6px] uppercase tracking-[0.12em] text-muted-foreground">
+              setor em tela cheia · ponte à vista
+            </span>
+          </div>
+        )}
+        {sectorIndex !== null && (
+          <div className="pointer-events-auto grid w-full grid-cols-2 overflow-hidden border border-primary/35 bg-background/85 shadow-lg backdrop-blur-sm">
+            <button
+              type="button"
+              onClick={() => focusModule(sectorIndex - 1)}
+              disabled={sectorIndex === 0}
+              aria-label="Setor anterior"
+              title={sectorIndex > 0 ? `Ir para ${MODULE_GROUPS[sectorIndex - 1]!.label}` : "Primeiro setor"}
+              className="flex items-center justify-center gap-1 px-1.5 py-1 font-mono text-[8px] font-bold uppercase tracking-[0.16em] text-muted-foreground transition hover:bg-primary/10 hover:text-primary disabled:cursor-not-allowed disabled:opacity-30"
+            >
+              <span aria-hidden>‹</span>
+              {sectorIndex > 0 ? MODULE_GROUPS[sectorIndex - 1]!.label : "—"}
+            </button>
+            <button
+              type="button"
+              onClick={() => focusModule(sectorIndex + 1)}
+              disabled={sectorIndex === MODULE_GROUPS.length - 1}
+              aria-label="Próximo setor"
+              title={
+                sectorIndex < MODULE_GROUPS.length - 1
+                  ? `Ir para ${MODULE_GROUPS[sectorIndex + 1]!.label}`
+                  : "Último setor"
+              }
+              className="flex items-center justify-center gap-1 border-l border-border/70 px-1.5 py-1 font-mono text-[8px] font-bold uppercase tracking-[0.16em] text-muted-foreground transition hover:bg-primary/10 hover:text-primary disabled:cursor-not-allowed disabled:opacity-30"
+            >
+              {sectorIndex < MODULE_GROUPS.length - 1 ? MODULE_GROUPS[sectorIndex + 1]!.label : "—"}
+              <span aria-hidden>›</span>
+            </button>
+          </div>
+        )}
         <div className="pointer-events-auto grid w-full grid-cols-2 overflow-hidden border border-border/80 bg-background/90 shadow-lg backdrop-blur-sm">
           <button
             type="button"
@@ -2528,8 +3175,10 @@ export function BattleArena({
                 : "text-muted-foreground hover:bg-primary/10 hover:text-primary",
             )}
           >
-            <span className="text-[11px] font-bold">Aproximar</span>
-            <span className="text-[7px] tracking-[0.12em] opacity-75">2D</span>
+            <span className="text-[10px] font-bold">Aproximar</span>
+            <span className="text-[6px] leading-tight tracking-[0.08em] opacity-75">
+              Visão tática 2D
+            </span>
           </button>
           <button
             type="button"
@@ -2544,15 +3193,20 @@ export function BattleArena({
                 : "text-muted-foreground hover:bg-primary/10 hover:text-primary",
             )}
           >
-            <span className="text-[11px] font-bold">Macro</span>
-            <span className="text-[7px] tracking-[0.12em] opacity-75">Mapa</span>
+            <span className="text-[10px] font-bold">Macro</span>
+            <span className="text-[6px] leading-tight tracking-[0.08em] opacity-75">
+              Distribuição militar
+            </span>
           </button>
         </div>
         <div className="pointer-events-auto hidden w-40 border border-border/70 bg-background/80 p-0.5 backdrop-blur-sm sm:block">
           <BattleMinimap
             state={state}
-            focus={cameraFocus}
+            focus={displayFocus ?? cameraFocus}
             hiddenSide={fog ? foe : null}
+            cam={cam}
+            stageW={stageW}
+            stageH={stageH}
             onFocus={(x, y) => {
               chooseCameraMode("macro");
               setCameraFocus({ x, y, zoom: 1.8 });
@@ -4478,6 +5132,7 @@ function UnitGlyph({
   dim = false,
   allySide = "blue",
   cam,
+  viewScale = 1,
   motion = 0,
   clock = 0,
 }: {
@@ -4486,6 +5141,8 @@ function UnitGlyph({
   dim?: boolean;
   allySide?: Side;
   cam?: Pick<Camera, "rotateDeg" | "tiltDeg">;
+  /** Reforço de leitura em zooms baixos (não altera a simulação). */
+  viewScale?: number;
   /** Deslocamento pendente do desenho (unidades de mundo por segundo). */
   motion?: number;
   /** Relógio da batalha, em segundos — fase das animações. */
@@ -4496,7 +5153,7 @@ function UnitGlyph({
   // Escala visual por modelo: os soldados e veículos apareciam minúsculos no teatro.
   // A escala NÃO altera a simulação (raio, alcance, dano) — só o desenho — para o
   // jogador enxergar a diferença entre fuzileiro, tanque e drone à primeira vista.
-  const scale = MODEL_SCALE[unit.model] ?? 1;
+  const scale = (MODEL_SCALE[unit.model] ?? 1) * viewScale;
   const r = unit.radius * scale;
   // ORIENTAÇÃO: blindado e artilharia rebocada andam de frente para onde vão — o casco
   // segue o rumo e só a torre gira para o alvo (sem isso o tanque atravessava o mapa
@@ -4533,6 +5190,8 @@ function UnitGlyph({
       data-unit={unit.id}
       data-model={unit.model}
       data-side={unit.side}
+      data-x={unit.x.toFixed(2)}
+      data-y={unit.y.toFixed(2)}
       data-hero={unit.hero ? "true" : undefined}
       data-unmanned={unit.unmanned ? "true" : undefined}
     >
@@ -4828,28 +5487,28 @@ function UnitGlyph({
 // Escala de desenho por modelo. Infantaria sobe mais (era o caso mais crítico);
 // veículos e aeronaves sobem o suficiente para não competir com o terreno.
 const MODEL_SCALE: Record<BattleUnit["model"], number> = {
-  "soldado-fuzil": 2.2,
-  "soldado-assalto": 2.15,
-  "soldado-antitanque": 2.15,
-  sniper: 2.2,
-  morteiro: 1.8,
-  engenheiro: 2.2,
-  canhao: 1.6,
-  "artilharia-pesada": 1.55,
-  lmf: 1.35,
-  "lancador-missil": 1.4,
-  tanque: 2.0,
-  vbld: 1.85,
-  "caca-tanques": 2.0,
-  comboio: 1.8,
-  "carro-prisao": 1.75,
-  "drone-recon": 1.5,
-  "drone-combate": 1.5,
-  aa: 1.4,
-  fortificacao: 1.3,
-  posto: 1.4,
-  paraquedista: 1.9,
-  chanceler: 2.6,
+  "soldado-fuzil": 2.7,
+  "soldado-assalto": 2.65,
+  "soldado-antitanque": 2.65,
+  sniper: 2.7,
+  morteiro: 2.15,
+  engenheiro: 2.7,
+  canhao: 1.95,
+  "artilharia-pesada": 1.9,
+  lmf: 1.65,
+  "lancador-missil": 1.7,
+  tanque: 2.35,
+  vbld: 2.2,
+  "caca-tanques": 2.35,
+  comboio: 2.1,
+  "carro-prisao": 2.05,
+  "drone-recon": 1.8,
+  "drone-combate": 1.8,
+  aa: 1.7,
+  fortificacao: 1.55,
+  posto: 1.65,
+  paraquedista: 2.3,
+  chanceler: 3.0,
 };
 
 // ORIENTAÇÃO DIAGONAL: toda unidade entra em campo já inclinada e assim permanece —

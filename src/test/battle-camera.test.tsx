@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import { BattleArena } from "@/components/battle/BattleArena";
@@ -68,7 +68,9 @@ describe("câmera de comando", () => {
     expect(macroUnits).toBeGreaterThan(1);
 
     fireEvent.click(screen.getByTestId("camera-micro"));
-    expect(stage.querySelectorAll("[data-unit]").length).toBeLessThan(macroUnits);
+    // O APROXIMAR é o MESMO mundo: nenhuma unidade some por causa do recorte de raio.
+    // A câmera é que recorta a tela; o conjunto de peças continua completo.
+    expect(stage.querySelectorAll("[data-unit]").length).toBe(macroUnits);
     expect(stage.querySelector('[data-hero="true"]')).toBeTruthy();
 
     fireEvent.click(screen.getByTestId("camera-macro"));
@@ -152,8 +154,12 @@ describe("câmera de comando", () => {
     expect(screen.getByTestId("module-m5").dataset["status"]).toBe("inimigo");
 
     fireEvent.click(screen.getByTestId("module-m3"));
-    expect(screen.getByTestId("module-intro")).toBeInTheDocument();
-    expect(Number(screen.getByTestId("battle-stage").dataset["cameraZoom"])).toBeGreaterThan(2);
+    expect(screen.getByTestId("sector-chip")).toHaveTextContent("M3");
+    expect(screen.queryByTestId("module-intro")).toBeNull();
+    // Em tela cheia o setor não mostra os cartões dos outros módulos sobre o terreno.
+    expect(screen.queryByTestId("module-m1")).toBeNull();
+    expect(screen.queryByTestId("module-m5")).toBeNull();
+    expect(Number(screen.getByTestId("battle-stage").dataset["cameraZoom"])).toBe(1);
   });
 
   it("MACRO mostra força e composição do setor; MICRO esconde os rótulos", () => {
@@ -200,5 +206,95 @@ describe("câmera de comando", () => {
     expect(
       screen.getByTestId("battle-stage").querySelector('[data-testid^="territory-macro-"]'),
     ).toBeNull();
+  });
+
+  it("só troca de setor quando o chanceler pisa na ponte", async () => {
+    const config = buildBattleConfig({
+      nation: defaultNation,
+      mission: missionById("m-apagao"),
+      deck: startingDeck,
+      commander: commanders[0]!,
+      doctrine: commanders[0]!.doctrine,
+      seed: 61,
+    });
+    const state = createBattle(config);
+    const hero = state.blue.units.find((u) => u.hero)!;
+    const bridge = state.config.arena.water!.flatMap((w) => w.bridges)[0]!;
+    const props = {
+      selectedUnitId: null,
+      onSelectUnit: vi.fn(),
+      onMoveSelected: vi.fn(),
+      onMoveGroup: vi.fn(),
+      operationActive: false,
+      baseLabels: {},
+      originId: null,
+      destination: null,
+      onPickOrigin: vi.fn(),
+      onPickDestination: vi.fn(),
+    };
+    const { rerender } = render(<BattleArena state={state} {...props} />);
+    fireEvent.click(screen.getByTestId("module-m1"));
+    expect(screen.getByTestId("sector-chip")).toHaveTextContent("M1");
+
+    const withHeroAt = (x: number, y: number) => ({
+      ...state,
+      blue: {
+        ...state.blue,
+        units: state.blue.units.map((u) => (u.id === hero.id ? { ...u, x, y } : u)),
+      },
+    });
+    // Em cima do tabuleiro: a travessia ainda não terminou, a vista fica no M1.
+    rerender(
+      <BattleArena
+        state={withHeroAt(bridge.x + bridge.w / 2, bridge.y + bridge.h / 2)}
+        {...props}
+      />,
+    );
+    expect(screen.getByTestId("sector-chip")).toHaveTextContent("M1");
+    // Saiu do tabuleiro já no solo do M2: agora a vista acompanha.
+    rerender(
+      <BattleArena
+        state={withHeroAt(bridge.x + bridge.w + 1, bridge.y + bridge.h / 2)}
+        {...props}
+      />,
+    );
+    await waitFor(() => expect(screen.getByTestId("sector-chip")).toHaveTextContent("M2"));
+    expect(Number(screen.getByTestId("battle-stage").dataset["cameraZoom"])).toBe(1);
+  });
+
+  it("mostra a prévia da ordem e acende a ponte travada no campo", () => {
+    const config = buildBattleConfig({
+      nation: defaultNation,
+      mission: missionById("m-apagao"),
+      deck: startingDeck,
+      commander: commanders[0]!,
+      doctrine: commanders[0]!.doctrine,
+      seed: 71,
+    });
+    const state = createBattle(config);
+    const hero = state.blue.units.find((u) => u.hero)!;
+    const band = state.config.arena.water!.find((w) => w.bridges.length > 0)!;
+    hero.goalX = hero.x + 24;
+    hero.goalY = hero.y + 6;
+    hero.bridgeLock = `${band.id}:0`;
+    render(
+      <BattleArena
+        state={state}
+        selectedUnitId={hero.id}
+        onSelectUnit={vi.fn()}
+        onMoveSelected={vi.fn()}
+        onMoveGroup={vi.fn()}
+        operationActive={false}
+        baseLabels={{}}
+        originId={null}
+        destination={null}
+        onPickOrigin={vi.fn()}
+        onPickDestination={vi.fn()}
+      />,
+    );
+    const route = screen.getByTestId("selected-route");
+    expect(route.querySelector("polyline")).toBeTruthy();
+    expect(route.querySelector("rect")).toBeTruthy();
+    expect(route.textContent).toContain("DESTINO");
   });
 });

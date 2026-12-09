@@ -1,4 +1,4 @@
-import { render, screen, fireEvent } from "@testing-library/react";
+import { render, screen, fireEvent, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import { BattleArena } from "@/components/battle/BattleArena";
@@ -86,6 +86,27 @@ describe("interface da batalha", () => {
 
     openCommands();
     expect(screen.getByTestId("command-mode-tropas")).toBeInTheDocument();
+  });
+
+  it("baralho vira vitrine de uma carta por vez e mostra o contrapeso real", () => {
+    render(
+      <ProfileProvider>
+        <BattleScreen />
+      </ProfileProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /Iniciar operação/ }));
+    openDeck();
+    const carousel = screen.getByTestId("deck-carousel");
+    expect(within(carousel).getByText("Fuzileiros")).toBeInTheDocument();
+    expect(within(carousel).getByText(/vence reconhecimento/i)).toBeInTheDocument();
+    expect(within(carousel).getByText(/teme blindado/i)).toBeInTheDocument();
+    // Só a carta da vez está na vitrine: a próxima ainda não aparece.
+    expect(within(carousel).queryByText("Infantaria de Assalto")).toBeNull();
+    fireEvent.click(within(carousel).getByRole("button", { name: "Ver próxima carta" }));
+    expect(within(carousel).getByText("Infantaria de Assalto")).toBeInTheDocument();
+    expect(within(carousel).queryByText("Fuzileiros")).toBeNull();
+    // O teatro continua no mesmo lugar: o painel flutua no canto, não empurra o campo.
+    expect(screen.getByTestId("battle-stage")).toBeInTheDocument();
   });
 
   it("monta a partida viva sem erro e mostra HUD, cartas e comandante adversário", () => {
@@ -705,9 +726,10 @@ describe("interface da batalha", () => {
     }
   });
 
-  // O campo encaixa no palco com escala UNIFORME (nada esticado), sempre DEITADO — em
-  // qualquer aparelho, inclusive no celular em pé — sem cortar bordas em nenhum caso.
-  it("a câmera encaixa o campo deitado, sem deformar e sem transbordar", () => {
+  // A câmera usa COVER: o campo cobre a área visível de fora a fora, mesmo que a
+  // projeção transborde o palco na outra dimensão. É o que elimina as faixas cinzas em
+  // qualquer proporção. A escala continua UNIFORME (nada esticado).
+  it("a câmera cobre o palco sem deformar (cover) e reserva a faixa do HUD", () => {
     const sizes = [
       [1440, 699, "landscape"],
       [1280, 519, "landscape"],
@@ -728,31 +750,27 @@ describe("interface da batalha", () => {
       const pts = corners.map(([wx, wy]) => worldToScreen(wx, wy, w, h));
       const xs = pts.map((p) => p.x);
       const ys = pts.map((p) => p.y);
-      // sem estourar o palco
-      expect(Math.min(...xs)).toBeGreaterThanOrEqual(-0.5);
-      expect(Math.max(...xs)).toBeLessThanOrEqual(w + 0.5);
-      expect(Math.min(...ys)).toBeGreaterThanOrEqual(-0.5);
-      expect(Math.max(...ys)).toBeLessThanOrEqual(h + 0.5);
       const wpx = Math.max(...xs) - Math.min(...xs);
       const hpx = Math.max(...ys) - Math.min(...ys);
-      // A vista é levemente DIAGONAL (giro no plano + inclinação), então NÃO se compara à
-      // razão do mundo. O que precisa valer é o encaixe: preenche a dimensão limitante da
-      // ÁREA VISÍVEL (o palco menos a faixa do HUD no topo e o respiro do dock) sem
-      // transbordar a outra. Não se mede contra o palco CRU: o topo é reservado ao HUD.
       const visTop = HUD_TOP_INSET;
       const visBottom = Math.max(visTop + 1, h - FIELD_BOTTOM_PAD);
       const visH = visBottom - visTop;
-      expect(wpx / w).toBeLessThanOrEqual(1.001);
-      expect(hpx / visH).toBeLessThanOrEqual(1.001);
-      expect(Math.max(wpx / w, hpx / visH)).toBeGreaterThan(0.9);
-      // O campo começa ABAIXO do HUD: o topo do teatro não fica escondido pela barra.
-      expect(Math.min(...ys)).toBeGreaterThanOrEqual(visTop - 0.5);
+      // COVER: o mundo cobre a área visível; pode transbordar (corte) na outra dimensão.
+      expect(Math.min(...xs)).toBeLessThanOrEqual(0.5);
+      expect(Math.max(...xs)).toBeGreaterThanOrEqual(w - 0.5);
+      expect(Math.min(...ys)).toBeLessThanOrEqual(visTop + 0.5);
+      expect(Math.max(...ys)).toBeGreaterThanOrEqual(visBottom - 0.5);
+      expect(wpx).toBeGreaterThanOrEqual(w * 0.99);
+      expect(hpx).toBeGreaterThanOrEqual(visH * 0.99);
+      // Escala uniforme: as colunas da matriz têm o mesmo comprimento (sem esticar).
+      expect(Math.hypot(cam.a, cam.b)).toBeCloseTo(Math.hypot(cam.c, cam.d), 5);
       expect(cam.orientation).toBe(orient);
       // A mesa é sempre inclinada (perspectiva), em qualquer tela.
       expect(cam.tiltDeg).toBeGreaterThan(0);
-      // O campo é DEITADO (o eixo de progressão é mais longo que a profundidade do front),
-      // então a mesa projeta mais larga que alta — em qualquer palco.
-      expect(wpx).toBeGreaterThan(hpx);
+      // Em paisagem o eixo de progressão é horizontal (projeta mais largo que alto);
+      // em retrato ele gira 90° e a projeção fica mais alta que larga.
+      if (orient === "landscape") expect(wpx).toBeGreaterThan(hpx);
+      else expect(hpx).toBeGreaterThan(wpx);
     }
   });
 
@@ -813,18 +831,19 @@ describe("interface da batalha", () => {
     }
   });
 
-  // No CELULAR em pé o campo fica RETO (horizontal), lendo da ESQUERDA para a DIREITA: base
-  // aliada à esquerda, inimiga à direita, no MESMO nível — sem a diagonal do desktop.
-  it("em retrato o campo fica reto, com as bases à esquerda e à direita", () => {
+  // No CELULAR em pé o campo gira 90°: a progressão (mundo +x) corre de BAIXO para
+  // CIMA. A base aliada fica embaixo, a inimiga em cima, e o campo largo preenche a
+  // tela alta sem as faixas laterais que o encaixe "deitado" deixava.
+  it("em retrato o campo gira e a progressão corre de baixo para cima", () => {
     const w = 390;
     const h = 844;
     const azul = worldToScreen(spreadX(8), WORLD_H / 2, w, h);
     const verm = worldToScreen(spreadX(92), WORLD_H / 2, w, h);
-    // Aliada à ESQUERDA da inimiga (a progressão anda para a direita).
-    expect(azul.x).toBeLessThan(verm.x);
-    // RETO: as duas bases ficam no mesmo nível vertical (sem diagonal).
-    expect(Math.abs(azul.y - verm.y)).toBeLessThan(h * 0.02);
-    // O campo é DEITADO: a largura projetada supera a altura projetada.
+    // Aliada EMBAIXO, inimiga EM CIMA (a progressão sobe na tela).
+    expect(azul.y).toBeGreaterThan(verm.y);
+    // Mesma coluna: as duas bases ficam no eixo vertical da tela.
+    expect(Math.abs(azul.x - verm.x)).toBeLessThan(w * 0.02);
+    // O campo gira: a projeção fica mais ALTA que larga (eixo de progressão vertical).
     const corners = [
       [0, 0],
       [WORLD_W, 0],
@@ -832,9 +851,16 @@ describe("interface da batalha", () => {
       [WORLD_W, WORLD_H],
     ] as const;
     const pts = corners.map(([wx, wy]) => worldToScreen(wx, wy, w, h));
-    const wpx = Math.max(...pts.map((p) => p.x)) - Math.min(...pts.map((p) => p.x));
-    const hpx = Math.max(...pts.map((p) => p.y)) - Math.min(...pts.map((p) => p.y));
-    expect(wpx).toBeGreaterThan(hpx);
+    const xs = pts.map((p) => p.x);
+    const ys = pts.map((p) => p.y);
+    const wpx = Math.max(...xs) - Math.min(...xs);
+    const hpx = Math.max(...ys) - Math.min(...ys);
+    expect(hpx).toBeGreaterThan(wpx);
+    // COVER: preenche a largura e a altura visível; pode cortar as pontas do eixo.
+    expect(Math.min(...xs)).toBeLessThanOrEqual(0.5);
+    expect(Math.max(...xs)).toBeGreaterThanOrEqual(w - 0.5);
+    expect(Math.min(...ys)).toBeLessThanOrEqual(HUD_TOP_INSET + 0.5);
+    expect(Math.max(...ys)).toBeGreaterThanOrEqual(h - FIELD_BOTTOM_PAD - 0.5);
   });
 });
 

@@ -63,6 +63,32 @@ export function predatorOf(category: UnitCategory): UnitCategory {
   return COUNTER_RING[(i + COUNTER_RING.length - 1) % COUNTER_RING.length]!;
 }
 
+// CONTRAPESO REAL DA CARTA: o anel genérico é só a regra de categoria; cada carta tem
+// seus próprios multiplicadores em `dmgVs`. A ficha precisa mostrar o que o motor
+// aplica de fato (fuzileiro vence reconhecimento, não apoio; caça-tanques vence
+// blindado, não artilharia), senão o jogador escolhe a carta pelo texto errado.
+export interface Matchup {
+  prey: UnitCategory[];
+  predator: UnitCategory[];
+}
+
+export function matchupOf(card: Card): Matchup | null {
+  if (card.kind !== "militar" || card.builder) return null;
+  const entries = Object.entries(card.dmgVs ?? {}) as [UnitCategory, number][];
+  if (entries.length === 0) return null;
+  const prey = entries
+    .filter(([, value]) => value >= 1.2)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 2)
+    .map(([category]) => category);
+  const predator = entries
+    .filter(([, value]) => value <= 0.9)
+    .sort((a, b) => a[1] - b[1])
+    .slice(0, 2)
+    .map(([category]) => category);
+  return { prey, predator };
+}
+
 // Multiplicador de dano do atirador contra a categoria do alvo.
 export function counterMultiplier(
   attacker: UnitCategory | undefined,
@@ -99,10 +125,15 @@ export function signatureOf(card: Card): Signature {
   const weakTo = predatorOf(card.category);
   const active = card.kind === "militar" ? activeSignature(card.id) : null;
   const name = (card.ability ?? card.role).split(/[.;]/)[0]!.trim();
+  const matchup = matchupOf(card);
+  const role = card.role.replace(/[.;]\s*$/, "");
+  const prey = matchup?.prey.length ? `vence ${matchup.prey.join(" / ")}` : "";
+  const predator = matchup?.predator.length ? `teme ${matchup.predator.join(" / ")}` : "";
+  const contrast = [prey, predator].filter(Boolean).join(", ");
   const text =
     card.kind === "militar"
-      ? `${card.role} — vence ${preyOf(card.category)}, perde para ${weakTo}.`
-      : `${card.role} — apoio tático; não segura linha sozinho.`;
+      ? `${role}${contrast ? ` — ${contrast}` : ""}.`
+      : `${role} — apoio tático; não segura linha sozinho.`;
   return { name, text, weakTo, ...(active ? { active } : {}) };
 }
 

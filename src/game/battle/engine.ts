@@ -253,8 +253,12 @@ export function createBattle(config: BattleConfig): BattleState {
   // enquanto o defensor precisava de três — a janela de 45 s caía antes da
   // resposta chegar. Nessas missões as pontes já vêm transitáveis.
   const operationalMission = config.operationalTarget !== undefined;
+  // CAMPANHA: os mapas de módulo já trazem as pontes prontas — a geografia tem que
+  // ser atravessável desde o primeiro minuto. O canteiro de obra continua existindo
+  // para as arenas de travessia (arena-rio) e para missões operacionais.
+  const prebuiltBridges = arena.bridgesPrebuilt === true;
   arena.water?.forEach((w, bandIndex) => {
-    if (operationalMission) return;
+    if (operationalMission || prebuiltBridges) return;
     w.bridges.forEach((b, bridgeIndex) => {
       bridgeSites.push({
         id: `br${bandIndex}-${bridgeIndex}`,
@@ -3677,15 +3681,11 @@ function updateProduction(state: BattleState, u: BattleUnit, dt: number): boolea
       return false;
     }
   }
-  // Fora do canteiro: marcha até o centro do território.
-  if (dist(u.x, u.y, territory.x, territory.y) > territory.radius) {
-    u.aim = Math.atan2(territory.y - u.y, territory.x - u.x);
-    moveToward(state, u, territory.x, territory.y, dt, 1);
-    return true;
-  }
   // POSTO FIXO: vários engenheiros no mesmo canteiro ficavam empilhados no centro e a
   // separação os jogava de um lado para o outro a cada quadro. Cada um recebe um posto
-  // estável num anel (ângulo áureo pelo índice), então a fábrica fica parada.
+  // estável num anel (ângulo áureo pelo índice), então a fábrica fica parada. O posto
+  // vale também na APROXIMAÇÃO: sem isso todos miravam o mesmo centro, se atropelavam
+  // na entrada e voltavam para fora antes de alcançar o anel.
   const peers = cfg.units.filter((x) => x.alive && x.prodTerritoryId === territory.id);
   if (peers.length > 1) {
     const idx = Math.max(0, peers.indexOf(u));
@@ -3698,6 +3698,10 @@ function updateProduction(state: BattleState, u: BattleUnit, dt: number): boolea
       moveToward(state, u, postX, postY, dt, 1);
       return true;
     }
+  } else if (dist(u.x, u.y, territory.x, territory.y) > territory.radius) {
+    u.aim = Math.atan2(territory.y - u.y, territory.x - u.x);
+    moveToward(state, u, territory.x, territory.y, dt, 1);
+    return true;
   }
   // OBRA DA FÁBRICA: o engenheiro levanta a instalação antes de produzir. Cada
   // engenheiro tem a sua — por isso três engenheiros no mesmo campo podem erguer
@@ -5687,8 +5691,7 @@ function bridgeBandAt(
  */
 function crossingBridge(
   arena: Arena,
-  ux: number,
-  uy: number,
+  u: BattleUnit,
   tx: number,
   ty: number,
 ): {
@@ -5711,19 +5714,33 @@ function crossingBridge(
       const cx = (w.from[0] + w.to[0]) / 2;
       const lo = Math.min(w.from[1], w.to[1]) - w.width / 2;
       const hi = Math.max(w.from[1], w.to[1]) + w.width / 2;
-      crosses = (ux - cx) * (tx - cx) < 0 && uy >= lo && uy <= hi && ty >= lo && ty <= hi;
+      crosses = (u.x - cx) * (tx - cx) < 0 && u.y >= lo && u.y <= hi && ty >= lo && ty <= hi;
     } else {
       const cy = (w.from[1] + w.to[1]) / 2;
       const lo = Math.min(w.from[0], w.to[0]) - w.width / 2;
       const hi = Math.max(w.from[0], w.to[0]) + w.width / 2;
-      crosses = (uy - cy) * (ty - cy) < 0 && ux >= lo && ux <= hi && tx >= lo && tx <= hi;
+      crosses = (u.y - cy) * (ty - cy) < 0 && u.x >= lo && u.x <= hi && tx >= lo && tx <= hi;
     }
     if (!crosses) continue;
-    const d = distToSegment(ux, uy, w.from, w.to);
+    const d = distToSegment(u.x, u.y, w.from, w.to);
     if (!blocker || d < blocker.d) blocker = { band: w, vertical, d };
   }
-  if (!blocker) return null;
+  if (!blocker) {
+    delete u.bridgeLock;
+    return null;
+  }
   const w = blocker.band;
+  // HISTERESE: duas pontes quase equidistantes faziam o engenheiro trocar de
+  // cabeceira a cada passo (vaivém norte/sul). A ponte já escolhida ganha um
+  // desconto enquanto continuar válida para esta faixa.
+  let lockedIndex = -1;
+  if (u.bridgeLock) {
+    const [bandId, rawIndex] = u.bridgeLock.split(":");
+    const index = Number(rawIndex);
+    if (bandId === w.id && Number.isInteger(index) && index >= 0 && index < w.bridges.length) {
+      lockedIndex = index;
+    }
+  }
   let best: {
     x: number;
     y: number;
@@ -5731,14 +5748,18 @@ function crossingBridge(
     vertical: boolean;
     bridge: { x: number; y: number; w: number; h: number };
     score: number;
+    index: number;
   } | null = null;
-  for (const b of w.bridges) {
+  for (let index = 0; index < w.bridges.length; index += 1) {
+    const b = w.bridges[index]!;
     const bx = b.x + b.w / 2;
     const by = b.y + b.h / 2;
-    const score = dist(ux, uy, bx, by) + dist(bx, by, tx, ty);
+    const bias = index === lockedIndex ? 14 : 0;
+    const score = dist(u.x, u.y, bx, by) + dist(bx, by, tx, ty) - bias;
     if (!best || score < best.score)
-      best = { x: bx, y: by, band: w, vertical: blocker.vertical, bridge: b, score };
+      best = { x: bx, y: by, band: w, vertical: blocker.vertical, bridge: b, score, index };
   }
+  if (best) u.bridgeLock = `${w.id}:${best.index}`;
   return best;
 }
 
@@ -6139,7 +6160,7 @@ function moveToward(
   let goalX = tx;
   let goalY = ty;
   if (u.domain === "terra") {
-    const cross = crossingBridge(state.config.arena, u.x, u.y, tx, ty);
+    const cross = crossingBridge(state.config.arena, u, tx, ty);
     // UNIDADE JÁ SOBRE O TABULEIRO não espera na margem: a linha reta até o alvo
     // pode "roçar" a lâmina fora do retângulo da ponte (a saída do vão é
     // inclinada) e o detector a congelava EM CIMA da ponte, para sempre. Sobre o
@@ -6202,11 +6223,14 @@ function moveToward(
       // fica sempre sobre a ponte, sem cortar a curva na margem.
       const entry = centerX - dir * Math.max(1.2, half - 1.2);
       const exit = centerX + dir * (half + 2);
+      // FAIXA: o vão tem largura; alinhar todos no centro exato transformava a
+      // cabeceira num funil e a separação empurrava a fila para fora (vaivém).
+      // Cada unidade mantém uma faixa estável dentro do tabuleiro.
       if (cross.vertical) {
         goalX = onBridge ? exit : entry;
-        goalY = cross.y;
+        goalY = clamp(cross.y + bankSlot(u.id) * 0.45, cross.bridge.y + 1, cross.bridge.y + cross.bridge.h - 1);
       } else {
-        goalX = cross.x;
+        goalX = clamp(cross.x + bankSlot(u.id) * 0.45, cross.bridge.x + 1, cross.bridge.x + cross.bridge.w - 1);
         goalY = onBridge ? centerY + dir * (half + 2) : centerY - dir * Math.max(1.2, half - 1.2);
       }
     }
@@ -6218,8 +6242,18 @@ function moveToward(
         ? Math.abs(u.x - (deck.band.from[0] + deck.band.to[0]) / 2) <= deck.band.width / 2 + 1
         : Math.abs(u.y - (deck.band.from[1] + deck.band.to[1]) / 2) <= deck.band.width / 2 + 1;
       if (onBand) {
-        if (deck.vertical) goalY = deck.bridge.y + deck.bridge.h / 2;
-        else goalX = deck.bridge.x + deck.bridge.w / 2;
+        if (deck.vertical)
+          goalY = clamp(
+            deck.bridge.y + deck.bridge.h / 2 + bankSlot(u.id) * 0.45,
+            deck.bridge.y + 1,
+            deck.bridge.y + deck.bridge.h - 1,
+          );
+        else
+          goalX = clamp(
+            deck.bridge.x + deck.bridge.w / 2 + bankSlot(u.id) * 0.45,
+            deck.bridge.x + 1,
+            deck.bridge.x + deck.bridge.w - 1,
+          );
       }
     }
   }

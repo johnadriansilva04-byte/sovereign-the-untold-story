@@ -119,7 +119,9 @@ describe("IA — caça ao chanceler adversário (alvo móvel)", () => {
 
     let minDist = Infinity;
     const dt = 0.25;
-    for (let i = 0; i < 900 && state.running; i++) {
+    // O avanço agora contorna o rio e atravessa as pontes: a frente leva mais
+    // tempo para chegar ao chanceler adversário do que no mapa sem água.
+    for (let i = 0; i < 1400 && state.running; i++) {
       aiTickSide(state, "blue", dt);
       aiTickSide(state, "red", dt);
       stepBattle(state, dt);

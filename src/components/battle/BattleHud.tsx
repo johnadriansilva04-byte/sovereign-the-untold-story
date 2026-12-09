@@ -1,8 +1,10 @@
+import { useEffect, useState } from "react";
+
 import { cn } from "@/lib/utils";
 import { NationFlag } from "./NationFlag";
 import { cardById, cardIcon } from "@/game/battle/catalog";
 import { formatForce, unitForce } from "@/game/battle/force";
-import { MEN_PER_UNIT, predatorOf, preyOf, signatureOf } from "@/game/battle/troops";
+import { MEN_PER_UNIT, matchupOf, signatureOf } from "@/game/battle/troops";
 import type { BattleUnit, Card, Order, SideState, Structure } from "@/game/battle/types";
 
 const CATEGORY_TONE: Record<string, string> = {
@@ -186,6 +188,7 @@ export function CardDetail({
         })
       : [];
   const signature = signatureOf(card);
+  const matchup = matchupOf(card);
   return (
     <div
       data-testid="card-detail"
@@ -241,10 +244,20 @@ export function CardDetail({
           {military ? (
             <>
               <span className="text-foreground">HP {card.hp}</span>
-              <span className="text-foreground">DANO {card.dmg}</span>
-              <span className="text-muted-foreground">ALC {card.range}</span>
-              <span className="text-fact">vence {preyOf(card.category)}</span>
-              <span className="text-destructive">teme {predatorOf(card.category)}</span>
+              {card.builder ? (
+                <span className="text-fact">engenharia · não combate</span>
+              ) : (
+                <>
+                  <span className="text-foreground">DANO {card.dmg}</span>
+                  <span className="text-muted-foreground">ALC {card.range}</span>
+                  {matchup?.prey.length ? (
+                    <span className="text-fact">vence {matchup.prey.join(" · ")}</span>
+                  ) : null}
+                  {matchup?.predator.length ? (
+                    <span className="text-destructive">teme {matchup.predator.join(" · ")}</span>
+                  ) : null}
+                </>
+              )}
             </>
           ) : (
             <span className="text-doc">
@@ -423,6 +436,316 @@ export function HandBar({
           })}
         </div>
       </div>
+    </div>
+  );
+}
+
+interface DeckCarouselProps {
+  side: SideState;
+  counts: Record<string, number>;
+  spent: number;
+  costOf: (cardId: string) => number;
+  cardMeta: (cardId: string) => Card;
+  onAdd: (cardId: string) => void;
+  onRemove: (cardId: string) => void;
+  onClose: () => void;
+  troopMode?: boolean;
+}
+
+// VITRINE DO BARALHO: uma carta por vez, no canto do campo. O dock não cresce nem
+// empurra o teatro; o jogador toca na carta (ou nas setas) para passar e usa o botão
+// Selecionar para somar a unidade. A ficha usa o contrapeso REAL da carta (dmgVs), não
+// o anel genérico de categoria.
+export function DeckCarousel({
+  side,
+  counts,
+  spent,
+  costOf,
+  cardMeta,
+  onAdd,
+  onRemove,
+  onClose,
+  troopMode = false,
+}: DeckCarouselProps) {
+  const hand = side.deck.hand;
+  const [index, setIndex] = useState(0);
+  useEffect(() => {
+    setIndex((current) => Math.min(current, Math.max(0, hand.length - 1)));
+  }, [hand.length]);
+
+  if (hand.length === 0) {
+    return (
+      <div
+        data-testid="deck-carousel"
+        className="pointer-events-auto w-[min(92vw,360px)] border border-border bg-background/95 p-3 shadow-2xl backdrop-blur-md"
+      >
+        <div className="flex items-center justify-between gap-2">
+          <span className="font-mono text-[9px] uppercase tracking-[0.2em] text-primary">
+            Baralho vazio
+          </span>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Fechar baralho"
+            className="px-1 font-mono text-sm text-muted-foreground hover:text-primary"
+          >
+            ×
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  const current = Math.min(index, hand.length - 1);
+  const slot = hand[current]!;
+  const card = cardMeta(slot.cardId);
+  const cost = costOf(slot.cardId);
+  const count = counts[slot.cardId] ?? 0;
+  const ready = slot.ready !== false;
+  const readyCount = hand.filter((entry) => entry.ready !== false).length;
+  const readyIn = slot.readyIn ?? 0;
+  const affordable = troopMode || side.command - spent >= cost;
+  const key = CARD_KEYS[current];
+  const matchup = matchupOf(card);
+  const signature = signatureOf(card);
+  const men = menForCard(card);
+  const military = card.kind === "militar" ? card : null;
+  const support = card.kind === "apoio" ? card : null;
+  const producerNames = military?.producer
+    ? military.producer.slice(0, 4).map((entry) => cardById(entry.cardId).name)
+    : [];
+  const step = (delta: number) =>
+    setIndex((currentIndex) => (currentIndex + delta + hand.length) % hand.length);
+
+  const stats = military
+    ? military.builder
+      ? [
+          ["HP", military.hp],
+          ["Pelotão", `${military.squad?.base ?? 1}–${military.squad?.max ?? 1}`],
+          ["Função", "Engenharia"],
+          ["Produz", military.producer?.length ?? 0],
+        ]
+      : [
+          ["HP", military.hp],
+          ["Dano", military.dmg],
+          ["Alcance", military.range],
+          ["Pelotão", `${military.squad?.base ?? 1}–${military.squad?.max ?? 1}`],
+        ]
+    : [
+        ["Efeito", support?.ability.replace(/_/g, " ") ?? "—"],
+        ["Raio", support?.radius ?? "—"],
+        ["Duração", support?.duration ? `${support.duration}s` : "—"],
+        ["Força", support?.magnitude ?? "—"],
+      ];
+
+  return (
+    <div
+      data-testid="deck-carousel"
+      className="pointer-events-auto w-[min(92vw,360px)] border border-primary/50 bg-background/95 shadow-2xl backdrop-blur-md"
+    >
+      <div className="flex items-start justify-between gap-2 border-b border-border/70 px-2 py-1.5">
+        <div className="min-w-0">
+          <p className="font-mono text-[8px] uppercase tracking-[0.22em] text-primary">Baralho</p>
+          <p className="truncate font-mono text-[8px] uppercase tracking-wider text-muted-foreground">
+            carta {current + 1}/{hand.length} · {readyCount} prontas · {side.command - spent} Sov
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Fechar baralho"
+          className="shrink-0 px-1 font-mono text-sm leading-none text-muted-foreground transition hover:text-primary"
+        >
+          ×
+        </button>
+      </div>
+
+      <div className="flex items-stretch gap-1 p-1.5">
+        <button
+          type="button"
+          onClick={() => step(-1)}
+          aria-label="Carta anterior"
+          className="flex w-6 shrink-0 items-center justify-center border border-border/70 font-mono text-base text-muted-foreground transition hover:border-primary hover:text-primary"
+        >
+          ‹
+        </button>
+        <div
+          role="button"
+          tabIndex={0}
+          onClick={() => step(1)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" || event.key === " ") {
+              event.preventDefault();
+              step(1);
+            }
+          }}
+          draggable={ready}
+          onDragStart={(event) => {
+            event.dataTransfer.setData("text/card-id", slot.cardId);
+            event.dataTransfer.effectAllowed = "copy";
+          }}
+          aria-label="Ver próxima carta"
+          title="Toque para ver a próxima carta · arraste para o mapa"
+          className={cn(
+            "relative min-w-0 flex-1 cursor-pointer overflow-hidden border bg-gradient-to-b to-transparent p-2 text-left transition",
+            ready ? "border-border hover:border-primary/70" : "border-border/60",
+            CATEGORY_BG[card.category] ?? "from-card",
+          )}
+        >
+          {!ready && (
+            <span className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-1 bg-background/75">
+              <span className="font-mono text-[9px] uppercase tracking-[0.18em] text-muted-foreground">
+                recarga
+              </span>
+              <span className="font-display text-xl font-black text-primary">
+                {Math.ceil(readyIn)}s
+              </span>
+            </span>
+          )}
+          <div className="relative flex items-start justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <span className="text-3xl leading-none" aria-hidden>
+                {cardIcon(card)}
+              </span>
+              <div className="min-w-0">
+                <p className="font-mono text-[9px] font-bold uppercase tracking-[0.16em] text-primary">
+                  {card.short}
+                </p>
+                <p className="font-mono text-[8px] uppercase tracking-wider text-muted-foreground">
+                  {CATEGORY_LABEL[card.category] ?? card.category}
+                </p>
+              </div>
+            </div>
+            <div className="flex shrink-0 flex-col items-end gap-1">
+              {key && (
+                <span className="border border-border px-1 font-mono text-[8px] font-bold text-muted-foreground">
+                  {key}
+                </span>
+              )}
+              <span className="flex items-center gap-1 font-mono text-[9px] font-bold">
+                {!troopMode && (
+                  <span
+                    className={cn(
+                      "px-1",
+                      affordable ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground",
+                    )}
+                  >
+                    {cost}
+                  </span>
+                )}
+                <span className="border border-border px-1 text-muted-foreground">{men}h</span>
+              </span>
+              {count > 0 && (
+                <span className="bg-primary px-1 font-mono text-[10px] font-black text-primary-foreground">
+                  ×{count}
+                </span>
+              )}
+            </div>
+          </div>
+          <p className="relative mt-2 font-display text-lg font-black uppercase leading-none">
+            {card.name}
+          </p>
+          <p className="relative mt-1 line-clamp-3 text-[10px] leading-tight text-muted-foreground">
+            {card.role}
+          </p>
+          <div className="relative mt-2 grid grid-cols-2 gap-1">
+            {stats.map(([label, value]) => (
+              <span key={String(label)} className="border border-border/70 bg-background/45 px-1 py-0.5">
+                <span className="block font-mono text-[7px] uppercase tracking-wider text-muted-foreground">
+                  {label}
+                </span>
+                <span className="block truncate font-mono text-[9px] font-bold uppercase text-foreground">
+                  {value}
+                </span>
+              </span>
+            ))}
+          </div>
+          {matchup && (matchup.prey.length > 0 || matchup.predator.length > 0) && (
+            <p className="relative mt-1.5 flex flex-wrap gap-x-2 font-mono text-[8px] uppercase leading-tight">
+              {matchup.prey.length > 0 && (
+                <span className="text-fact">vence {matchup.prey.join(" · ")}</span>
+              )}
+              {matchup.predator.length > 0 && (
+                <span className="text-destructive">teme {matchup.predator.join(" · ")}</span>
+              )}
+            </p>
+          )}
+          {signature.active && (
+            <p
+              className="relative mt-1 font-mono text-[8px] uppercase leading-tight text-primary"
+              title={signature.active.text}
+            >
+              assinatura · {signature.active.name}
+            </p>
+          )}
+          {producerNames.length > 0 && (
+            <p className="relative mt-1 line-clamp-2 font-mono text-[8px] uppercase leading-tight text-muted-foreground">
+              produz · {producerNames.join(" · ")}
+            </p>
+          )}
+          <span
+            className={cn(
+              "absolute inset-x-0 bottom-0 h-0.5",
+              CATEGORY_BAR[card.category] ?? "bg-border",
+            )}
+            aria-hidden
+          />
+        </div>
+        <button
+          type="button"
+          onClick={() => step(1)}
+          aria-label="Próxima carta"
+          className="flex w-6 shrink-0 items-center justify-center border border-border/70 font-mono text-base text-muted-foreground transition hover:border-primary hover:text-primary"
+        >
+          ›
+        </button>
+      </div>
+
+      <div className="flex items-center justify-center gap-1 border-t border-border/50 px-2 py-1">
+        {hand.map((entry, dot) => (
+          <button
+            key={`${entry.cardId}-${dot}`}
+            type="button"
+            onClick={() => setIndex(dot)}
+            aria-label={`Ir para carta ${dot + 1}`}
+            aria-current={dot === current ? "true" : undefined}
+            className={cn(
+              "h-1.5 w-4 transition",
+              dot === current ? "bg-primary" : "bg-border hover:bg-primary/50",
+            )}
+          />
+        ))}
+      </div>
+
+      <div className="flex items-center gap-1 border-t border-border/70 px-1.5 py-1.5">
+        <button
+          type="button"
+          onClick={() => onAdd(slot.cardId)}
+          disabled={!ready}
+          aria-label={`Selecionar ${card.name}`}
+          className={cn(
+            "flex-1 border px-2 py-1 font-mono text-[9px] font-bold uppercase tracking-[0.14em] transition",
+            ready
+              ? "border-primary bg-primary text-primary-foreground hover:brightness-110"
+              : "cursor-not-allowed border-border text-muted-foreground opacity-50",
+          )}
+        >
+          {count > 0 ? `+1 ${card.short}` : "Selecionar"}
+        </button>
+        {count > 0 && (
+          <button
+            type="button"
+            onClick={() => onRemove(slot.cardId)}
+            aria-label={`Remover ${card.name}`}
+            className="border border-border px-2 py-1 font-mono text-[9px] font-bold uppercase text-muted-foreground transition hover:border-destructive hover:text-destructive"
+          >
+            −1
+          </button>
+        )}
+      </div>
+      <p className="border-t border-border/50 px-2 py-1 font-mono text-[7px] uppercase tracking-wider text-muted-foreground/70">
+        toque na carta para passar · ‹ › navegam · arraste para o mapa
+      </p>
     </div>
   );
 }

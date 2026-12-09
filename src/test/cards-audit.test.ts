@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 
 import { aiTick, aiTickSide, configureAi, trainedAiWeights } from "@/game/battle/ai";
-import { commanders, militaryCards, startingDeck, supportCards } from "@/game/battle/catalog";
+import { cardById, commanders, militaryCards, startingDeck, supportCards } from "@/game/battle/catalog";
 import { createBattle, deploy, dist, stepBattle } from "@/game/battle/engine";
+import { matchupOf } from "@/game/battle/troops";
 import { buildBattleConfig, defaultNation, missionById } from "@/game/battle/missions";
 import type { BattleState } from "@/game/battle/types";
 
@@ -147,4 +148,25 @@ describe("auditoria de cartas: cada carta produz efeito real", () => {
       expect([...stuckIds], `${card.id}: modelos travados > 3s`).toEqual([]);
     });
   }
+});
+
+describe("fichas de carta: nome e contrapeso dizem o que o motor faz", () => {
+  it("usa o multiplicador real da carta, não o anel genérico de categoria", () => {
+    const fuz = militaryCards.find((c) => c.id === "inf-fuzileiros")!;
+    const at = militaryCards.find((c) => c.id === "inf-antitanque")!;
+    expect(matchupOf(fuz)).toEqual({ prey: ["reconhecimento"], predator: ["blindado"] });
+    expect(matchupOf(at)).toEqual({ prey: ["blindado", "defesa"], predator: ["infantaria"] });
+  });
+
+  it("não anuncia combate para engenheiro que só constrói", () => {
+    const eng = militaryCards.find((c) => c.id === "inf-engenheiro")!;
+    expect(matchupOf(eng)).toBeNull();
+  });
+
+  it("nomes e descrições de apoio descrevem o efeito real", () => {
+    expect(cardById("sup-gas").name).toBe("Bomba de Gás Tóxico");
+    expect(cardById("sup-evacuacao").name).toBe("Apoio Aeromédico");
+    expect(cardById("sup-evacuacao").role).not.toMatch(/retira/i);
+    expect(cardById("inf-eng-canhao").role).toMatch(/defesa antiaérea/i);
+  });
 });

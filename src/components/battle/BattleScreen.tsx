@@ -14,10 +14,9 @@ import { NationFlag } from "./NationFlag";
 import { BattleResultScreen } from "./BattleResult";
 import { BattleTopBar, ObjectiveStrip } from "./BattleTopBar";
 import {
-  CardDetail,
   CommandBar,
   CARD_KEYS,
-  HandBar,
+  DeckCarousel,
   OperationBar,
   OrderBar,
   SelectedUnitStrip,
@@ -40,7 +39,6 @@ import type {
   BattleConfig,
   BattleResult,
   BattleState,
-  Card,
   ChancellorWeaponId,
   Commander,
   DeployTarget,
@@ -309,7 +307,6 @@ export function BattleView({
   const [selectedUnitId, setSelectedUnitId] = useState<string | null>(null);
   const [commandMode, setCommandMode] = useState<"tropas" | "chanceler">("tropas");
   const [grenadeMode, setGrenadeMode] = useState(false);
-  const [hovered, setHovered] = useState<Card | null>(null);
   const [showReport, setShowReport] = useState(false);
   const [confirmExit, setConfirmExit] = useState(false);
   // O campo começa limpo: o jogador abre o baralho ou os comandos quando precisa.
@@ -449,14 +446,30 @@ export function BattleView({
       setGrenadeMode(false);
     }
   }, [localHero, commandMode]);
-  // O vetor chega no espaço da TELA (o dedo empurra "para cima" na tela) e o campo NÃO é
-  // girado 90° em nenhuma tela — a progressão (mundo +x) aponta para a direita em qualquer
-  // aparelho. Então o vetor entra direto, sem conversão de orientação.
   const stageRef = useRef<HTMLDivElement | null>(null);
+  const hudRef = useRef<HTMLDivElement | null>(null);
+  const [hudTopInset, setHudTopInset] = useState(116);
+  useEffect(() => {
+    const el = hudRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const measure = () => setHudTopInset(Math.max(0, Math.round(el.getBoundingClientRect().height)));
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [hudOpen]);
+  // O vetor chega no espaço da TELA (o dedo empurra "para cima" na tela). Em retrato o
+  // campo gira 90° (a progressão mundo +x corre de baixo para cima), então o vetor é
+  // convertido para o espaço do mundo antes de chegar ao motor — senão "para cima" no
+  // analógico moveria o chanceler para o lado.
   const drive = useCallback(
     (dx: number, dy: number) => {
       if (!localHero || commandMode !== "chanceler") return;
-      battle.driveUnit(localHero.id, dx, dy);
+      const rect = stageRef.current?.getBoundingClientRect();
+      const portrait = rect ? rect.height > rect.width : false;
+      const worldDx = portrait ? -dy : dx;
+      const worldDy = portrait ? dx : dy;
+      battle.driveUnit(localHero.id, worldDx, worldDy);
     },
     [battle, localHero, commandMode],
   );
@@ -464,7 +477,10 @@ export function BattleView({
   // O modo chanceler dirige o herói direto, mesmo que o comando tático esteja em "tropas".
   const driveHero = useCallback(
     (dx: number, dy: number) => {
-      if (localHero) battle.driveUnit(localHero.id, dx, dy);
+      if (!localHero) return;
+      const rect = stageRef.current?.getBoundingClientRect();
+      const portrait = rect ? rect.height > rect.width : false;
+      battle.driveUnit(localHero.id, portrait ? -dy : dx, portrait ? dx : dy);
     },
     [battle, localHero],
   );
@@ -854,11 +870,31 @@ export function BattleView({
           grenadeRange={HERO_GRENADE.range}
           onGrenadeTarget={handleGrenadeTarget}
           onDriveHero={driveHero}
+          hudTopInset={hudTopInset}
         />
+
+        {/* VITRINE DO BARALHO: flutua no canto do campo, sem aumentar o dock nem
+            empurrar o teatro. Uma carta por vez; toque na carta para passar. */}
+        {dockPanel === "deck" && (
+          <div className="pointer-events-none absolute bottom-2 right-2 z-40">
+            <DeckCarousel
+              side={state[me]}
+              counts={counts}
+              spent={spent}
+              costOf={battle.costOf}
+              cardMeta={battle.cardMeta}
+              onAdd={addCard}
+              onRemove={removeCard}
+              onClose={() => setDockPanel(null)}
+              troopMode={troopMode}
+            />
+          </div>
+        )}
 
         {/* HUD MÍNIMO: o relógio e a base ficam numa faixa fina. O resto (recursos,
             linha de frente, relatório, velocidade) só abre no botão HUD. */}
         <div
+          ref={hudRef}
           className={cn(
             "pointer-events-none absolute inset-x-0 top-0 z-20",
           )}
@@ -1206,28 +1242,6 @@ export function BattleView({
             </span>
           </div>
 
-          {dockPanel === "deck" && (
-            <div className="animate-rise flex flex-col gap-1.5 border-t border-border/60 pt-1.5">
-              <HandBar
-                side={state[me]}
-                counts={counts}
-                spent={spent}
-                costOf={battle.costOf}
-                cardMeta={battle.cardMeta}
-                onAdd={addCard}
-                onRemove={removeCard}
-                onHover={setHovered}
-                troopMode={troopMode}
-              />
-              {hovered && !selectedUnit && (
-                <CardDetail
-                  card={hovered}
-                  cost={battle.costOf(hovered.id)}
-                  troopMode={troopMode}
-                />
-              )}
-            </div>
-          )}
         </div>
       </div>
     </div>

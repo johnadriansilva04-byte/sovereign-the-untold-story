@@ -119,11 +119,12 @@ export function orientationFor(w: number, h: number): FieldOrientation {
  */
 export const ROTATE_DEG = -1.5;
 
-/** No CELULAR em pé a mesa ganha uma diagonal curta (-4°) e uma inclinação maior (44°):
- *  o campo deixa de parecer um mapa visto de cima e passa a ler como tabuleiro em
- *  perspectiva, com as torres em pé. O encaixe por largura mantém o mapa inteiro visível. */
-export const ROTATE_DEG_PORTRAIT = -4;
-export const TILT_DEG_PORTRAIT = 44;
+/** No CELULAR em pé o campo gira 90° para o eixo de progressão correr de baixo para
+ *  cima: a base aliada fica embaixo, a inimiga em cima. O campo largo então preenche a
+ *  tela alta sem as faixas laterais que o encaixe "deitado" deixava. A inclinação é
+ *  curta para preservar a profundidade do front (inclinar demais achataria o eixo). */
+export const ROTATE_DEG_PORTRAIT = -90;
+export const TILT_DEG_PORTRAIT = 18;
 
 /** Faixa de inclinação aceitável da mesa (graus). Dentro dela o encaixe é calculado para a
  *  projeção casar com a RAZÃO do palco; fora dela o campo é o mais largo (ou mais alto) que
@@ -138,11 +139,17 @@ export const TILT_MAX_DEG = 75;
  * palco, o campo preenche LARGURA e ALTURA de fora a fora em qualquer tela — sem sobrar faixa
  * lateral (palco largo) nem faixa superior/inferior (palco alto). O ângulo é limitado à faixa
  * [40°, 75°] para a mesa nunca virar um risco nem perder a perspectiva de tabuleiro. Em
- * RETRATO a inclinação é fixa e maior (44°), com uma diagonal curta, para o campo ler de lado.
+ * RETRATO o campo gira 90° e a inclinação é curta e fixa (18°), para o eixo de progressão
+ * caber na tela alta sem achatar a profundidade do front.
  */
-export function tiltForStage(w: number, h: number, orient: FieldOrientation): number {
+export function tiltForStage(
+  w: number,
+  h: number,
+  orient: FieldOrientation,
+  hudTopInset = HUD_TOP_INSET,
+): number {
   if (orient === "portrait") return TILT_DEG_PORTRAIT;
-  const visTop = HUD_TOP_INSET;
+  const visTop = hudTopInset;
   const visBottom = Math.max(visTop + 1, h - FIELD_BOTTOM_PAD);
   const visH = visBottom - visTop;
   const stageAspect = w / visH;
@@ -269,6 +276,7 @@ export function cameraFor(
   view: CameraView = "table",
   focus?: CameraFocus,
   clampFocus = true,
+  hudTopInset = HUD_TOP_INSET,
 ): Camera {
   const orient = orientationFor(w, h);
   // Giro no plano: uma leve diagonal (mundo X desce para a direita) dá profundidade à mesa,
@@ -281,14 +289,14 @@ export function cameraFor(
   // palco, o que elimina as faixas laterais em telas largas (e as faixas de topo/base em
   // telas altas) SEM aumentar o zoom — o território representado é o mesmo. A "vista
   // aérea" desliga a inclinação: o mapa pintado aparece de cima, sem achatamento.
-  const tiltDeg = view === "aerial" ? 0 : tiltForStage(w, h, orient);
+  const tiltDeg = view === "aerial" ? 0 : tiltForStage(w, h, orient, hudTopInset);
   const rad = (rotateDeg * Math.PI) / 180;
   const cos = Math.cos(rad);
   const sin = Math.sin(rad);
   // Área VISÍVEL do palco: o topo é reservado ao HUD sobreposto e a base tem um respiro
   // para o dock. O campo é encaixado e centralizado AQUI, não no palco cru — assim ele não
   // fica escondido sob a barra nem colado no dock.
-  const visTop = HUD_TOP_INSET;
+  const visTop = hudTopInset;
   const visBottom = Math.max(visTop + 1, h - FIELD_BOTTOM_PAD);
   const visH = visBottom - visTop;
   const cx = w / 2;
@@ -332,21 +340,26 @@ export function cameraFor(
   const proj = corners.map(([x, y]) => projectPoint(unit, x, y));
   const bw = Math.max(...proj.map((p) => p.x)) - Math.min(...proj.map((p) => p.x));
   const bh = Math.max(...proj.map((p) => p.y)) - Math.min(...proj.map((p) => p.y));
-  // Encaixe com folga MÍNIMA: a mesa cobre a área visível de fora a fora, sem cortar os
-  // cantos. A folga é pequena de propósito — é o que elimina as faixas laterais.
-  const fit = Math.min(w / bw, visH / bh) * 0.995;
+  // ENCAIXE "COVER": a mesa cobre a área visível de fora a fora. `Math.max` escolhe a
+  // dimensão limitante e deixa a outra transbordar (cortada pelo palco). É o que elimina
+  // de vez as faixas cinzas em qualquer proporção de tela; `Math.min` (contain) deixava
+  // uma tira vazia sempre que a razão do palco não casava com a do mundo.
+  const fit = Math.max(w / bw, visH / bh) * 1.002;
   const scale = fit * zoom;
   // ENQUADRAMENTO: com zoom, o foco não pode sair do mundo — senão sobra uma faixa
   // preta enorme acima/abaixo da cidade. O centro desliza até a borda e o terreno
   // continua cobrindo a tela toda.
   //
-  // A inclinação comprime Y por `cos(tilt)`: a área visível do mundo é MAIOR que
-  // `visH/scale`. Ignorar isso deixava a câmera mostrar dezenas de unidades além da
-  // borda superior (a faixa vazia acima do mapa). A correção usa a projeção real.
+  // A inclinação comprime Y por `cos(tilt)` e o giro troca os eixos. A extensão visível
+  // do mundo é a caixa alinhada aos eixos do MUNDO que contém o retângulo da tela:
+  // desfazendo a matriz, os meios-lados são `w/(2s)` e `visH/(2s·cos)`; projetá-los de
+  // volta nos eixos do mundo dá a conta abaixo. Ignorar isso (ou usar um `rotPad`
+  // aproximado) deixava a câmera mostrar além da borda — a faixa vazia acima do mapa.
   const ct = Math.max(0.15, Math.cos((tiltDeg * Math.PI) / 180));
-  const rotPad = Math.max(0.5, Math.cos(rad));
-  const viewW = w / (scale * rotPad);
-  const viewH = visH / (scale * ct * rotPad);
+  const ca = Math.abs(cos);
+  const sa = Math.abs(sin);
+  const viewW = (ca * w + (sa * visH) / ct) / scale;
+  const viewH = (sa * w + (ca * visH) / ct) / scale;
   const clamp = (v: number, min: number, max: number) => Math.max(min, Math.min(max, v));
   if (clampFocus) {
     fx = viewW >= WORLD_W ? WORLD_W / 2 : clamp(rawFx, viewW / 2, WORLD_W - viewW / 2);
@@ -430,8 +443,9 @@ export function worldToScreen(
   w: number,
   h: number,
   view: CameraView = "table",
+  hudTopInset = HUD_TOP_INSET,
 ): { x: number; y: number } {
-  return worldToStage(cameraFor(w, h, view), wx, wy);
+  return worldToStage(cameraFor(w, h, view, undefined, true, hudTopInset), wx, wy);
 }
 
 /** Compatibilidade: pixel de tela relativo ao palco `w`×`h` → coordenada do mundo. */
@@ -441,8 +455,9 @@ export function screenToWorld(
   w: number,
   h: number,
   view: CameraView = "table",
+  hudTopInset = HUD_TOP_INSET,
 ): { x: number; y: number } {
-  return stageToWorld(cameraFor(w, h, view), px, py);
+  return stageToWorld(cameraFor(w, h, view, undefined, true, hudTopInset), px, py);
 }
 
 /**

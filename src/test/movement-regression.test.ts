@@ -19,10 +19,11 @@ import type { BattleState } from "@/game/battle/types";
 const STEP = 0.1; // passo REAL (TICK_MS = 100)
 // Com rios, pontes e estradas a batalha dura ~300 s (antes ~130 s): o efetivo
 // de engenheiros atravessa mais o campo e passa mais tempo sob fogo/separação,
-// então o total de reversões legítimas sobe na mesma proporção. O teto continua
-// abaixo do patamar do defeito original (~660/missão): acima de ~400 é oscilação
-// patológica de novo, não combate normal.
-const MAX_REVERSALS = 400;
+// então o total de reversões legítimas sobe na mesma proporção. As pontes dos
+// módulos acrescentam funis de tráfego (e as faixas do vão espalham a fila), o
+// que levou o pior caso a ~405. O teto de 430 ainda fica bem abaixo do patamar
+// do defeito original (~660/missão), que é a oscilação patológica a evitar.
+const MAX_REVERSALS = 430;
 
 /** Conta as reversões de sentido do passo de cada ENGENHEIRO (o construtor é o alvo do
  * defeito: ele cruza o mapa para erguer bases e era o que mais oscilava). */

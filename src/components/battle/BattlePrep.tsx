@@ -14,7 +14,7 @@ import {
   doctrines,
 } from "@/game/battle/catalog";
 import { forceFromStats, formatForce } from "@/game/battle/force";
-import { MEN_PER_UNIT, predatorOf, preyOf, signatureOf } from "@/game/battle/troops";
+import { MEN_PER_UNIT, matchupOf, signatureOf } from "@/game/battle/troops";
 import { TERRAIN_LABEL } from "@/game/battle/labels";
 import {
   chapterNumberForMission,
@@ -267,6 +267,7 @@ export function BattlePrep({
                         const military = card.kind === "militar" ? card : null;
                         const support = card.kind === "apoio" ? card : null;
                         const signature = military ? signatureOf(military) : null;
+                        const matchup = military ? matchupOf(military) : null;
                         return (
                           <button
                             key={id}
@@ -308,18 +309,27 @@ export function BattlePrep({
                               </p>
                               <p className="mt-1.5 font-mono text-[10px] text-muted-foreground">
                                 {military
-                                  ? `${(MEN_PER_UNIT[military.category] ?? 10) * Math.max(1, military.squad?.base ?? 1)} homens · força ${formatForce(forceFromStats(military.hp, military.dmg, military.range))}`
+                                  ? military.builder
+                                    ? `${(MEN_PER_UNIT[military.category] ?? 10) * Math.max(1, military.squad?.base ?? 1)} homens · engenharia`
+                                    : `${(MEN_PER_UNIT[military.category] ?? 10) * Math.max(1, military.squad?.base ?? 1)} homens · força ${formatForce(forceFromStats(military.hp, military.dmg, military.range))}`
                                   : "Apoio tático · efeito imediato"}
                               </p>
                             </div>
                             <div className="relative grid flex-1 grid-cols-2 content-center gap-1.5">
                               {(military
-                                ? [
-                                    ["Vida", Math.round(military.hp)],
-                                    ["Dano", military.dmg],
-                                    ["Alcance", military.range],
-                                    ["Passos", military.speed],
-                                  ]
+                                ? military.builder
+                                  ? [
+                                      ["Vida", Math.round(military.hp)],
+                                      ["Pelotão", `${military.squad?.base ?? 1}–${military.squad?.max ?? 1}`],
+                                      ["Função", "Engenharia"],
+                                      ["Alcance", military.range],
+                                    ]
+                                  : [
+                                      ["Vida", Math.round(military.hp)],
+                                      ["Dano", military.dmg],
+                                      ["Alcance", military.range],
+                                      ["Passos", military.speed],
+                                    ]
                                 : [
                                     ["Raio", support?.radius ?? "—"],
                                     ["Duração", support?.duration ? `${support.duration}s` : "—"],
@@ -354,10 +364,17 @@ export function BattlePrep({
                                   </p>
                                 </div>
                               )}
-                              {military && (
+                              {military && matchup && (matchup.prey.length > 0 || matchup.predator.length > 0) && (
                                 <p className="font-mono text-[9px] leading-tight text-muted-foreground">
-                                  vence {preyOf(military.category)} · teme{" "}
-                                  {predatorOf(military.category)}
+                                  {matchup.prey.length > 0 && (
+                                    <span className="text-fact">vence {matchup.prey.join(" · ")}</span>
+                                  )}
+                                  {matchup.prey.length > 0 && matchup.predator.length > 0 && " · "}
+                                  {matchup.predator.length > 0 && (
+                                    <span className="text-destructive">
+                                      teme {matchup.predator.join(" · ")}
+                                    </span>
+                                  )}
                                 </p>
                               )}
                               <p className="text-[10px] leading-snug text-muted-foreground">
@@ -646,7 +663,9 @@ export function BattlePrep({
                         <>
                           {" · "}
                           {(MEN_PER_UNIT[card.category] ?? 10) * Math.max(1, card.squad?.base ?? 1)}
-                          h · força {formatForce(forceFromStats(card.hp, card.dmg, card.range))}
+                          {card.builder
+                            ? "h · engenharia"
+                            : `h · força ${formatForce(forceFromStats(card.hp, card.dmg, card.range))}`}
                         </>
                       )}
                     </p>
@@ -658,11 +677,25 @@ export function BattlePrep({
                         {signatureOf(card).active?.name ?? signatureOf(card).name}
                       </p>
                     )}
-                    {card.kind === "militar" && (
-                      <p className="font-mono text-[8px] leading-tight text-muted-foreground">
-                        vence {preyOf(card.category)} · teme {predatorOf(card.category)}
-                      </p>
-                    )}
+                    {card.kind === "militar" && (() => {
+                      const matchup = matchupOf(card);
+                      if (!matchup || (matchup.prey.length === 0 && matchup.predator.length === 0)) {
+                        return null;
+                      }
+                      return (
+                        <p className="font-mono text-[8px] leading-tight text-muted-foreground">
+                          {matchup.prey.length > 0 && (
+                            <span className="text-fact">vence {matchup.prey.join(" · ")}</span>
+                          )}
+                          {matchup.prey.length > 0 && matchup.predator.length > 0 && " · "}
+                          {matchup.predator.length > 0 && (
+                            <span className="text-destructive">
+                              teme {matchup.predator.join(" · ")}
+                            </span>
+                          )}
+                        </p>
+                      );
+                    })()}
                   </button>
                 );
               })}

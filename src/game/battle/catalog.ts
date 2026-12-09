@@ -17,6 +17,7 @@ import type {
   Territory,
   UnitCategory,
   WaterBand,
+  Rect,
 } from "./types";
 import { deepenY, spreadX, WORLD_H, WORLD_W } from "./world";
 
@@ -76,9 +77,9 @@ import { deepenY, spreadX, WORLD_H, WORLD_W } from "./world";
 // MORT  Morteiro de Apoio .......... Arma `obus` com `arc`: bomba em PARÁBOLA por cima
 //       de obstáculos, alcance médio (18), área (splash). Conduta: fica atrás da linha e
 //       bombardeia alvos agrupados; lento para reposicionar.
-// CANHÃO Canhão de Campanha ....... Peça de fogo DIRETO: projétil `shell` reto, alcance
-//       24 (maior que infantaria), cadência menor (2,4 s). Conduta: gira, eleva, dispara
-//       e SOFRE RECUO visual; dano alto em alvo único/área pequena.
+// CANHÃO Canhão de Campanha ....... Peça de fogo de campanha em ARCO: projétil `shell`
+//       com trajetória, alcance 24 (maior que infantaria), cadência menor (2,4 s).
+//       Conduta: gira, eleva, dispara e SOFRE RECUO visual; dano alto em área.
 // OBUS  Artilharia Pesada 155 mm ... Fogo indireto de LONGO alcance (38) com grande
 //       explosão em área. Conduta: atira de trás do mapa sobre posições fixas; é a
 //       resposta a bases avançadas e agrupamentos. Lenta e cara.
@@ -118,14 +119,14 @@ import { deepenY, spreadX, WORLD_H, WORLD_W } from "./world";
 //
 // --- CARTAS DE APOIO (efeito instantâneo/zone, aplicadas por applySupport) ---
 // AEREO  Ataque Aéreo ........... bombardeio em área, dano alto e imediato.
-// GÁS    Bomba Lacrimogêneo ..... nuvem que DRENA a vida de toda unidade TERRESTRE na
+// GÁS    Bomba de Gás Tóxico .... nuvem que DRENA a vida de toda unidade TERRESTRE na
 //        área até a morte (não distingue aliado de inimigo).
 // REFORÇO Reforços .............. desembarca na hora dois pelotões de fuzileiros.
 // REPARO Reparação de Veículos .. restaura blindados/veículos num raio.
 // BARR   Barricada .............. ergue obstáculo que BLOQUEIA o avanço (o motor o
 //        respeita no caminho — a unidade contorna).
 // EW     Interferência Eletrônica silencia drones (jammed: não atacam por um tempo).
-// EVAC   Evacuação Aeromédica ... retira e cura uma unidade própria em risco.
+// EVAC   Apoio Aeromédico ....... cura a unidade própria mais ferida na área.
 // REC+   Reconhecimento Avançado  revela uma área inteira por tempo limitado.
 // PQD    Paraquedistas .......... infiltração: lança pelotões ATRÁS das linhas inimigas.
 // BOMB   Bombardeiro Tático ..... passagem longa com sequência de impactos (o mais caro).
@@ -322,7 +323,7 @@ export const militaryCards: MilitaryCard[] = [
       { cardId: "def-aa", buildTime: 65 },
     ],
     squad: { base: 3, perLevel: 0.2, max: 6, spacing: 2.8 },
-    role: "Especialista em artilharia: assume um canteiro e troca a fila para canhões, obuses e morteiros.",
+    role: "Especialista em artilharia: assume um canteiro e troca a fila para canhões, obuses, morteiros e defesa antiaérea.",
   },
   {
     id: "inf-eng-blindado",
@@ -357,7 +358,7 @@ export const militaryCards: MilitaryCard[] = [
       { cardId: "bld-vbld", buildTime: 75 },
     ],
     squad: { base: 3, perLevel: 0.2, max: 6, spacing: 2.8 },
-    role: "Especialista em blindados: assume um canteiro e troca a fila para tanques e caça-tanques.",
+    role: "Especialista em blindados: assume um canteiro e troca a fila para tanques, caça-tanques e VBTP.",
   },
 
   {
@@ -392,7 +393,7 @@ export const militaryCards: MilitaryCard[] = [
       { cardId: "rec-drone-combate", buildTime: 60 },
     ],
     squad: { base: 3, perLevel: 0.2, max: 6, spacing: 2.8 },
-    role: "Especialista em aeronaves: levanta a fábrica de drones e opera a linha aérea.",
+    role: "Especialista em aeronaves: assume um canteiro e troca a fila para drones de reconhecimento e de combate.",
   },
 
   // --- 5.5 Sniper: infantaria de precisão, alcance longo, tiro lento e forte ---
@@ -424,7 +425,7 @@ export const militaryCards: MilitaryCard[] = [
     priority: [INF, ART],
     // Dupla de atiradores: 2 no nível 1, até 4.
     squad: { base: 2, perLevel: 0.16, max: 4, spacing: 3.2 },
-    role: "Elimina infantaria e artilharia de longe. Frágil no corpo a corpo.",
+    role: "Elimina infantaria e apoio de longe. Prioriza infantaria e artilharia; frágil contra blindados.",
   },
 
   // --- 5.6 Morteiro: infantaria de apoio com tiro em arco e área ---
@@ -515,7 +516,7 @@ export const militaryCards: MilitaryCard[] = [
     },
     // Bateria de campanha: 1 peça no nível 1, até 3 em níveis altos.
     squad: { base: 1, perLevel: 0.12, max: 3, spacing: 4.5 },
-    role: "Peça de fogo direto. Alcance maior que a infantaria, cadência menor.",
+    role: "Disparo em arco de alcance longo, com explosão em área. Cadência menor que a infantaria.",
   },
   {
     id: "art-obus",
@@ -665,7 +666,7 @@ export const militaryCards: MilitaryCard[] = [
     priority: [INF],
     // Pelotão mecanizado: 2 VBTP no nível 1, até 4.
     squad: { base: 2, perLevel: 0.16, max: 4, spacing: 4.4 },
-    role: "Blindado leve rápido. Metralhadora contra infantaria e reconhecimento.",
+    role: "Blindado leve rápido. Metralhadora contra infantaria e artilharia.",
     unlocksTech: ["t2"],
   },
 
@@ -858,12 +859,12 @@ export const supportCards: SupportCard[] = [
     ability: "ataque_aereo",
     magnitude: 160,
     radius: 9,
-    role: "Bombardeio em área. Devastador, porém lento de recarregar.",
+    role: "Bombardeio imediato em área. Dano alto contra tropas e estruturas.",
   },
   {
     id: "sup-gas",
     kind: "apoio",
-    name: "Bomba de Gás Lacrimogêneo",
+    name: "Bomba de Gás Tóxico",
     short: "GÁS",
     category: "apoio",
     cost: 26,
@@ -871,7 +872,7 @@ export const supportCards: SupportCard[] = [
     duration: 10,
     magnitude: 28,
     radius: 8,
-    role: "Nuvem tóxica: drena a vida de TODA unidade terrestre na área até a morte. Não distingue aliados.",
+    role: "Nuvem tóxica letal: drena a vida de TODA unidade terrestre na área, aliada ou inimiga.",
   },
   {
     id: "sup-reforcos",
@@ -888,14 +889,14 @@ export const supportCards: SupportCard[] = [
   {
     id: "sup-reparo",
     kind: "apoio",
-    name: "Reparação de Veículos",
+    name: "Reparação de Blindados e Drones",
     short: "REPARO",
     category: "apoio",
     cost: 20,
     ability: "reparacao",
     magnitude: 220,
     radius: 6,
-    role: "Restaura blindados e veículos num raio.",
+    role: "Restaura blindados e drones num raio.",
   },
   {
     id: "sup-barricada",
@@ -908,7 +909,7 @@ export const supportCards: SupportCard[] = [
     duration: 30,
     magnitude: 600,
     radius: 4,
-    role: "Ergue obstáculo defensivo que bloqueia o avanço.",
+    role: "Ergue uma barricada que bloqueia o avanço por 30 s.",
   },
   {
     id: "sup-minas",
@@ -921,7 +922,7 @@ export const supportCards: SupportCard[] = [
     duration: 45,
     magnitude: 55,
     radius: 6,
-    role: "Mineiro espalha minas no gargalo: a coluna inimiga que cruza a área sangra e perde o ímpeto.",
+    role: "Espalha um campo minado por 45 s: a coluna inimiga que cruza a área sangra e perde o ímpeto.",
   },
   {
     id: "sup-ninho",
@@ -933,7 +934,7 @@ export const supportCards: SupportCard[] = [
     ability: "ninho",
     magnitude: 14,
     radius: 2.6,
-    role: "Posição fortificada de metralhadora: fixa, com guarnição próxima, fecha um corredor por muito tempo.",
+    role: "Posição fortificada fixa de metralhadora: fecha um corredor com fogo contínuo.",
   },
   {
     id: "sup-interferencia",
@@ -945,20 +946,20 @@ export const supportCards: SupportCard[] = [
     ability: "interferencia",
     duration: 6,
     radius: 11,
-    role: "Silencia drones, artilharia e comunicações inimigas.",
+    role: "Silencia drones e artilharia inimigos na área por 6 s.",
     unlocksTech: ["t9"],
   },
   {
     id: "sup-evacuacao",
     kind: "apoio",
-    name: "Evacuação Aeromédica",
-    short: "EVAC",
+    name: "Apoio Aeromédico",
+    short: "MED",
     category: "apoio",
     cost: 26,
     ability: "evacuacao",
     magnitude: 160,
     radius: 6,
-    role: "Retira e cura uma unidade própria em risco.",
+    role: "Cura a unidade própria mais ferida na área.",
   },
   {
     id: "sup-recon-avancado",
@@ -970,7 +971,7 @@ export const supportCards: SupportCard[] = [
     ability: "reconhecimento",
     duration: 12,
     radius: 16,
-    role: "Revela uma área inteira da arena por tempo limitado.",
+    role: "Revela uma área da arena por 12 s.",
   },
   {
     id: "sup-paraquedistas",
@@ -982,7 +983,7 @@ export const supportCards: SupportCard[] = [
     ability: "paraquedistas",
     magnitude: 2,
     radius: 5,
-    role: "Infiltração: lança pelotões paraquedistas atrás das linhas inimigas.",
+    role: "Lança dois pelotões de fuzileiros atrás das linhas inimigas.",
     unlocksTech: ["t7"],
   },
   {
@@ -995,7 +996,7 @@ export const supportCards: SupportCard[] = [
     ability: "bombardeiro",
     magnitude: 200,
     radius: 11,
-    role: "Operação aérea de maior custo: passagem longa com sequência de impactos.",
+    role: "Passagem de bombardeio com quatro impactos em sequência.",
     unlocksTech: ["t10"],
   },
 ];
@@ -1985,29 +1986,45 @@ export const arenas: Arena[] = [
   },
 ];
 
-// RIOS DOS MÓTULOS: o teatro é uma faixa de 5 setores (colunas). Um rio corta o
-// mapa de ponta a ponta em cada fronteira de módulo — a única travessia é a ponte
-// construtível, então avançar de um setor ao outro exige um engenheiro em obra.
-// Cada rio tem duas pontes (rota norte e rota sul) para não virar gargalo único.
-// Coordenadas de MUNDO (pós-escala): as faixas nascem fora da tela e morrem fora
-// dela, garantindo que nenhum desvio contorne a água pelas bordas.
+// RIO DOS MÓDULOS: um ÚNICO curso contínuo em serpentina. Ele desce pela fronteira
+// oeste, faz uma curva no fundo, sobe pela fronteira seguinte, curva no topo, e assim
+// por diante — separando as cinco colunas sem virar quatro faixas paralelas soltas.
+// O motor continua colidindo por SEGMENTO (cada faixa é um trecho do mesmo curso);
+// o desenho agrupa pelo campo `course` e mostra um rio só, com margens, juncos e
+// pontes. As pontes ficam nos trechos verticais, no eixo de avanço entre setores.
 function moduleRivers(): WaterBand[] {
+  const boundaries = [1, 2, 3, 4].map((k) => (WORLD_W / 5) * k);
+  const topY = 6;
+  const bottomY = WORLD_H - 6;
+  const width = 5.5;
   const bands: WaterBand[] = [];
-  for (let k = 1; k <= 4; k += 1) {
-    const x = (WORLD_W / 5) * k;
-    bands.push({
-      id: `rio-modulo-${k}`,
-      from: [x, -12],
-      to: [x, WORLD_H + 12],
-      width: 4.5,
-      bridges: [0.32, 0.68].map((f) => ({
-        x: x - 5,
-        y: WORLD_H * f - 6,
-        w: 10,
-        h: 12,
-      })),
-    });
-  }
+  const push = (id: string, from: [number, number], to: [number, number], bridges: Rect[] = []) => {
+    bands.push({ id, from, to, width, bridges, course: "rio-principal" });
+  };
+  const bridgeRects = (x: number): Rect[] =>
+    [0.32, 0.68].map((f) => ({
+      x: x - 4,
+      y: WORLD_H * f - 4.5,
+      w: 8,
+      h: 9,
+    }));
+
+  // Trecho 1: desce pela primeira fronteira.
+  push("rio-curso-v1", [boundaries[0]!, -12], [boundaries[0]!, bottomY], bridgeRects(boundaries[0]!));
+  // Curva de fundo para a segunda fronteira.
+  push("rio-curso-b1", [boundaries[0]!, bottomY], [boundaries[1]!, bottomY]);
+  // Trecho 2: sobe pela segunda fronteira.
+  push("rio-curso-v2", [boundaries[1]!, bottomY], [boundaries[1]!, topY], bridgeRects(boundaries[1]!));
+  // Curva de topo para a terceira fronteira.
+  push("rio-curso-t1", [boundaries[1]!, topY], [boundaries[2]!, topY]);
+  // Trecho 3: desce pela terceira fronteira.
+  push("rio-curso-v3", [boundaries[2]!, topY], [boundaries[2]!, bottomY], bridgeRects(boundaries[2]!));
+  // Curva de fundo para a quarta fronteira.
+  push("rio-curso-b2", [boundaries[2]!, bottomY], [boundaries[3]!, bottomY]);
+  // Trecho 4: sobe pela quarta fronteira.
+  push("rio-curso-v4", [boundaries[3]!, bottomY], [boundaries[3]!, topY], bridgeRects(boundaries[3]!));
+  // Saída do curso pelo canto leste (fora do mundo jogável).
+  push("rio-curso-saida", [boundaries[3]!, topY], [WORLD_W + 12, topY]);
   return bands;
 }
 
@@ -2254,7 +2271,7 @@ function toWorldArena(a: Arena): Arena {
     ...a,
     controlPoints: a.controlPoints.map((p) => ({ ...p, x: sx(p.x), y: dy(p.y) })),
     territories,
-    ...(moduleMap ? { roads: moduleRoads(territories) } : {}),
+    ...(moduleMap ? { roads: moduleRoads(territories), bridgesPrebuilt: true } : {}),
     structures: a.structures.map((s) => ({ ...s, x: sx(s.x), y: dy(s.y) })),
     // OBSTÁCULOS LONGE DAS PONTES: os canteiros foram desenhados para o mundo
     // novo, mas as arenas trouxeram obstáculos nas coordenadas ANTIGAS — após a

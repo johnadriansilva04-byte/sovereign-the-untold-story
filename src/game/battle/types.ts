@@ -320,6 +320,9 @@ export interface WaterBand {
   width: number;
   /** Tabuleiros de ponte que abrem passagem na água. */
   bridges: Rect[];
+  /** Curso a que o segmento pertence. Segmentos do mesmo curso são desenhados
+   *  como UM rio contínuo (o motor continua colidindo por segmento). */
+  course?: string;
 }
 
 /** PONTE CONSTRUÍVEL: travessia de rio que começa INTRANSITÁVEL e só vira passagem
@@ -351,6 +354,9 @@ export interface Arena {
   obstacles: Obstacle[];
   /** Rios/canais que bloqueiam terra firme; ausente = campo aberto. */
   water?: WaterBand[];
+  /** Pontes do mapa já nascem transitáveis (campanha). Quando falso/ausente, cada
+   *  tabuleiro vira um canteiro de obra no início da batalha. */
+  bridgesPrebuilt?: boolean;
   /** Regra de encerramento: "annihilation" = só cai quem perde a base principal ou
    *  fica sem soldados; ignora relógio/objetivo territorial. */
   victory?: "annihilation";
@@ -466,6 +472,10 @@ export interface BattleUnit {
    *  oscila no lugar. Separados por TIPO para as duas buscas não competirem pelo mesmo id. */
   navTerrId?: string;
   navCpId?: string;
+  /** Ponte escolhida para a travessia atual (`bandId:índice`). Mantém a tropa
+   *  comprometida com UM vão enquanto ele serve, em vez de trocar de ponte a
+   *  cada passo quando duas cabeceiras ficam quase equidistantes. */
+  bridgeLock?: string;
   targetId?: string; // alvo atual (unidade)
   targetStructureId?: string; // alvo atual (estrutura)
   buildTerritoryId?: string; // território onde o engenheiro constrói

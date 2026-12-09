@@ -455,7 +455,11 @@ function CardDetailDialog({ cardId, onClose }: { cardId: string; onClose: () => 
             {military && (
               <>
                 <Info label="Vida" value={`${Math.round(military.hp * mult)}`} />
-                <Info label="Dano" value={`${Math.round(military.dmg * mult)}`} />
+                {military.builder ? (
+                  <Info label="Função" value="Engenharia" />
+                ) : (
+                  <Info label="Dano" value={`${Math.round(military.dmg * mult)}`} />
+                )}
                 <Info label="Alcance" value={`${military.range}`} />
                 <Info label="Cadência" value={`${military.cooldown.toFixed(1)}s`} />
                 <Info

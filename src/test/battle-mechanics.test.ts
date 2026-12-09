@@ -1048,7 +1048,8 @@ describe("motor de batalha — chanceler, prisão e escolta", () => {
     const escorts = state.blue.units.filter((u) => u.escortId === hero.id);
     expect(escorts.length).toBeGreaterThan(0);
     // Avança um tempo (mantendo o herói vivo): os escoltas devem fechar o cerco.
-    for (let i = 0; i < 200 && state.running; i++) {
+    // O rio obriga a escolta a contornar até a ponte; 50 s cobrem a travessia.
+    for (let i = 0; i < 500 && state.running; i++) {
       keepAlive(state, "blue", hero);
       hero.x = 60;
       hero.y = 46;
