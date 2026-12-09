@@ -26,7 +26,7 @@ import { polygonPath, voronoiRegions, type Polygon } from "@/game/battle/regions
 
 import {
   cameraFor,
-  cameraMatrix3d,
+  cameraMatrix2d,
   cameraScale,
   projectPoint,
   standMatrix,
@@ -137,6 +137,9 @@ const ENEMY = "var(--enemy)";
 // Folga do chão além do campo: com a mesa inclinada, as beiradas entram na tela e o chão
 // precisa cobrir até o canto, senão aparece o fundo do teatro por baixo.
 const GROUND_PAD = 240;
+// Folga da ARTE além do campo: pequena de propósito. A foto (2048 px) precisa manter
+// densidade de textura próxima do macro; esticá-la pela folga grande borrava o close.
+const IMAGE_PAD = 22;
 
 // Chão PINTADO: mapas top-down do Battle Drones (Apache-2.0) por baixo do terreno
 // vetorial. A geometria de jogo (regiões, rotas, obstáculos) continua mandando; a arte
@@ -485,58 +488,60 @@ function WaterBandGlyph({ band }: { band: WaterBand }) {
   const [x1, y1] = band.from;
   const [x2, y2] = band.to;
   const vertical = Math.abs(y2 - y1) >= Math.abs(x2 - x1);
-  const len = Math.hypot(x2 - x1, y2 - y1);
+  const len = Math.hypot(x2 - x1, y2 - y1) || 1;
+  // Leito levemente sinuoso: a colisão continua na faixa reta (geometria de jogo), mas
+  // o desenho ganha curva e irregularidade — rio de verdade não é um canal de régua.
+  const nx = -(y2 - y1) / len;
+  const ny = (x2 - x1) / len;
+  const wobble = (t: number) => Math.sin(t * Math.PI * 2.6 + 0.7) * band.width * 0.16;
+  const d = Array.from({ length: 11 }, (_, i) => {
+    const t = i / 10;
+    const off = wobble(t);
+    const px = x1 + (x2 - x1) * t + nx * off;
+    const py = y1 + (y2 - y1) * t + ny * off;
+    return `${i === 0 ? "M" : "L"}${px.toFixed(2)},${py.toFixed(2)}`;
+  }).join(" ");
   return (
-    <g pointerEvents="none">
-      {/* margem de areia + lâmina d'água */}
-      <line
-        x1={x1}
-        y1={y1}
-        x2={x2}
-        y2={y2}
-        stroke="oklch(0.62 0.05 88)"
+    <g pointerEvents="none" filter="url(#roadRough)">
+      {/* margem de areia + lâmina d'água: tons de terra e água baixos, com a borda
+          deslocada pelo ruído — o rio deixa de ser uma faixa azul chapada. */}
+      <path
+        d={d}
+        fill="none"
+        stroke="oklch(0.52 0.04 82)"
         strokeWidth={band.width + 4}
         strokeLinecap="round"
-        opacity="0.5"
+        strokeLinejoin="round"
+        opacity="0.34"
       />
-      <line
-        x1={x1}
-        y1={y1}
-        x2={x2}
-        y2={y2}
-        stroke="oklch(0.3 0.06 232)"
+      <path
+        d={d}
+        fill="none"
+        stroke="oklch(0.26 0.045 226)"
         strokeWidth={band.width}
         strokeLinecap="round"
+        strokeLinejoin="round"
+        opacity="0.92"
       />
-      <line
-        x1={x1}
-        y1={y1}
-        x2={x2}
-        y2={y2}
-        stroke="oklch(0.42 0.08 220)"
-        strokeWidth={band.width * 0.66}
+      <path
+        d={d}
+        fill="none"
+        stroke="oklch(0.34 0.055 218)"
+        strokeWidth={band.width * 0.62}
         strokeLinecap="round"
+        strokeLinejoin="round"
+        opacity="0.8"
       />
-      {/* correnteza: linhas finas ao longo do eixo do rio */}
-      {Array.from({ length: 7 }).map((_, i) => {
-        const t = (i + 0.5) / 7;
-        const cx = x1 + (x2 - x1) * t;
-        const cy = y1 + (y2 - y1) * t;
-        const off = (i % 2 === 0 ? 1 : -1) * band.width * 0.18;
-        return (
-          <line
-            key={`flow${i}`}
-            x1={vertical ? cx + off : cx - len * 0.04}
-            y1={vertical ? cy - len * 0.04 : cy + off}
-            x2={vertical ? cx + off : cx + len * 0.04}
-            y2={vertical ? cy + len * 0.04 : cy + off}
-            stroke="oklch(0.7 0.08 205)"
-            strokeWidth="0.5"
-            strokeDasharray="3 5"
-            opacity="0.45"
-          />
-        );
-      })}
+      {/* realce de correnteza contínuo, deslocado junto com o leito */}
+      <path
+        d={d}
+        fill="none"
+        stroke="oklch(0.5 0.05 210)"
+        strokeWidth={band.width * 0.28}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        opacity="0.16"
+      />
       {band.bridges.map((b, i) => {
         const planks = 7;
         return (
@@ -1516,17 +1521,24 @@ export function BattleArena({
   const groundLayer = useMemo(
     () => (
       <>
-        {/* Terreno base — cor terrosa por terreno, para cada fase ter cara própria.
-          Estende ALÉM do campo para cobrir as folgas que a inclinação expõe: a mesa
-          vai de fora a fora da tela, sem "buracos" no fundo. */}
+        {/* Terreno base — a cor cobre a folga da mesa; a ARTE cobre o MUNDO com
+          densidade de textura constante. Antes a foto era esticada por mundo+480 e
+          ficava borrada no close, com uma segunda cópia nítida no fundo da tela. */}
+        <rect
+          x={-GROUND_PAD}
+          y={-GROUND_PAD}
+          width={WORLD_W + GROUND_PAD * 2}
+          height={WORLD_H + GROUND_PAD * 2}
+          fill={ground.base}
+        />
         {groundArt ? (
           <>
             <image
               href={groundArt.src}
-              x={-GROUND_PAD}
-              y={-GROUND_PAD}
-              width={WORLD_W + GROUND_PAD * 2}
-              height={WORLD_H + GROUND_PAD * 2}
+              x={-IMAGE_PAD}
+              y={-IMAGE_PAD}
+              width={WORLD_W + IMAGE_PAD * 2}
+              height={WORLD_H + IMAGE_PAD * 2}
               preserveAspectRatio="xMidYMid slice"
               style={groundArt.filter ? { filter: groundArt.filter } : undefined}
             />
@@ -1538,24 +1550,8 @@ export function BattleArena({
               fill={groundArt.tint}
               opacity={groundArt.tintOpacity}
             />
-            <rect
-              x={-GROUND_PAD}
-              y={-GROUND_PAD}
-              width={WORLD_W + GROUND_PAD * 2}
-              height={WORLD_H + GROUND_PAD * 2}
-              fill="oklch(0 0 0)"
-              opacity={groundArt.veil}
-            />
           </>
-        ) : (
-          <rect
-            x={-GROUND_PAD}
-            y={-GROUND_PAD}
-            width={WORLD_W + GROUND_PAD * 2}
-            height={WORLD_H + GROUND_PAD * 2}
-            fill={ground.base}
-          />
-        )}
+        ) : null}
         {/* Iluminação da mesa: quente a noroeste, sombra a sudeste. */}
         <rect
           x={-GROUND_PAD}
@@ -1565,33 +1561,65 @@ export function BattleArena({
           fill="url(#fieldLight)"
           pointerEvents="none"
         />
-        {/* BEIRADA: faixa de borda fora da área de manobra (bases nunca encostam na parede) */}
-        <rect
-          x={FIELD_MARGIN_X}
-          y={FIELD_MARGIN_Y}
-          width={FIELD_W}
-          height={FIELD_H}
-          fill={ground.accent}
-          opacity={groundArt ? 0.12 : 0.5}
-        />
-        <rect
-          x={FIELD_MARGIN_X}
-          y={FIELD_MARGIN_Y}
-          width={FIELD_W}
-          height={FIELD_H}
-          fill="none"
-          stroke="oklch(0 0 0 / 0.35)"
-          strokeWidth="0.6"
-        />
-        {/* Manchas de solo: variam a superfície sem virar grade artificial */}
-        <rect x="0" y="0" width={WORLD_W} height={WORLD_H} fill="url(#groundPatches)" />
-        <rect x="0" y="0" width={WORLD_W} height={WORLD_H} fill="url(#groundTex)" />
-        <rect x="0" y="0" width={WORLD_W} height={WORLD_H} fill="url(#groundGrain)" />
-        {arena.terrain === "Cidade" && (
-          <g opacity={groundArt ? 0.35 : 1}>
-            <CityStreets ground={ground} />
-          </g>
+        {/* PISO VETORIAL (só sem arte): o terreno pintado já traz grama, terra,
+          pedras e irregularidades. Desenhar por cima patterns/ruas/quarteirões criava
+          a "folha quadriculada" que não pertencia à paisagem. */}
+        {!groundArt && (
+          <>
+            <rect
+              x={FIELD_MARGIN_X}
+              y={FIELD_MARGIN_Y}
+              width={FIELD_W}
+              height={FIELD_H}
+              fill={ground.accent}
+              opacity={0.5}
+            />
+            <rect x="0" y="0" width={WORLD_W} height={WORLD_H} fill="url(#groundPatches)" />
+            <rect x="0" y="0" width={WORLD_W} height={WORLD_H} fill="url(#groundTex)" />
+            <rect x="0" y="0" width={WORLD_W} height={WORLD_H} fill="url(#groundGrain)" />
+            {arena.terrain === "Cidade" && <CityStreets ground={ground} />}
+          </>
         )}
+
+        {/* ESTRADAS: leito de terra com bordas irregulares (filtro de ruído), sem
+          linha tracejada e em MULTIPLY, para a grama/pedra aparecer através da terra.
+          Ficam ABAIXO do relevo e dos detalhes: pedra e vegetação pousam na estrada,
+          em vez de a estrada flutuar por cima do cenário. */}
+        <g fill="none" filter="url(#roadRough)" style={{ mixBlendMode: "multiply" }}>
+          {(arena.roads ?? []).map((road) => {
+            const d = road.points
+              .map((p, i) => `${i === 0 ? "M" : "L"}${p[0].toFixed(1)},${p[1].toFixed(1)}`)
+              .join(" ");
+            return (
+              <g key={road.id}>
+                <path
+                  d={d}
+                  stroke="oklch(0.36 0.035 76)"
+                  strokeWidth="4.1"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  opacity="0.24"
+                />
+                <path
+                  d={d}
+                  stroke="oklch(0.5 0.045 80)"
+                  strokeWidth="2.75"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  opacity="0.5"
+                />
+                <path
+                  d={d}
+                  stroke="oklch(0.58 0.04 84)"
+                  strokeWidth="1.5"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  opacity="0.22"
+                />
+              </g>
+            );
+          })}
+        </g>
 
         {/* RELEVO do terreno (montanha/floresta/campo): sombra + realce deslocados
           na direção da luz, com curvas de nível nas elevações. */}
@@ -1646,114 +1674,16 @@ export function BattleArena({
             ))}
         </g>
 
-        {/* Detalhes de solo: tufos, pedras e arbustos — identidade de território */}
-        <g opacity={groundArt ? 0.55 : 1}>
-          {terrainDetails(arena.terrain).map((d, i) => (
-            <TerrainDetailGlyph key={`td${i}`} detail={d} ground={ground} />
-          ))}
-        </g>
-
-        {/* ESTRADAS PROGRAMADAS: percursos fixos por módulo — o caminho oficial
-          de avanço/retirada. Três camadas como uma estrada de terra real: leito
-          escuro nas bordas, corpo de terra batida e centro gasto pelo tráfego. */}
-        <g fill="none">
-          {(arena.roads ?? []).map((road) => {
-            const d = road.points
-              .map((p, i) => `${i === 0 ? "M" : "L"}${p[0].toFixed(1)},${p[1].toFixed(1)}`)
-              .join(" ");
-            return (
-              <g key={road.id}>
-                <path
-                  d={d}
-                  stroke={ground.detail}
-                  strokeWidth="4.6"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  opacity="0.22"
-                />
-                <path
-                  d={d}
-                  stroke={ground.path}
-                  strokeWidth="2.7"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  opacity="0.85"
-                />
-                <path
-                  d={d}
-                  stroke={ground.detail}
-                  strokeWidth="0.8"
-                  strokeLinecap="round"
-                  opacity="0.4"
-                  strokeDasharray="4.5 3.5"
-                />
-              </g>
-            );
-          })}
-        </g>
-
-        {/* Moldura do tabuleiro: a "linha de fora a fora" que fecha o mapa (como o
-          contorno de um mapa-múndi). Dupla: brilho interno + traço escuro externo. */}
-        <rect
-          x="0.9"
-          y="0.9"
-          width={WORLD_W - 1.8}
-          height={WORLD_H - 1.8}
-          fill="none"
-          stroke="oklch(0.66 0.05 82 / 0.24)"
-          strokeWidth="0.6"
-        />
-        <rect
-          x="2"
-          y="2"
-          width={WORLD_W - 4}
-          height={WORLD_H - 4}
-          fill="none"
-          stroke="oklch(0 0 0 / 0.3)"
-          strokeWidth="0.3"
-        />
-
-        {/* Linha divisória das metades (diagonal noroeste↔sudeste, perpendicular à
-          linha que liga as duas bases) */}
-        <line
-          x1={WORLD_W}
-          y1="0"
-          x2="0"
-          y2={WORLD_H}
-          stroke="oklch(0 0 0 / 0.14)"
-          strokeWidth="0.3"
-          strokeDasharray="2 2"
-        />
-        <line
-          x1={WORLD_W - 0.4}
-          y1="0"
-          x2={-0.4}
-          y2={WORLD_H}
-          stroke="oklch(0.7 0.04 82 / 0.05)"
-          strokeWidth="0.2"
-          strokeDasharray="2 2"
-        />
-
-        {/* Zonas de desdobramento */}
-        {(["red", "blue"] as Side[]).map((s) => {
-          const z = arena.deployZone[s];
-          const active = operationActive && s === ally;
-          return (
-            <rect
-              key={s}
-              x={z.x}
-              y={z.y}
-              width={z.w}
-              height={z.h}
-              fill={active ? sideColor(s) : "none"}
-              fillOpacity={active ? 0.12 : 0}
-              stroke={sideColor(s)}
-              strokeOpacity={active ? 0.75 : 0.3}
-              strokeDasharray="1.5 1.5"
-              strokeWidth={active ? 0.5 : 0.3}
-            />
-          );
-        })}
+        {/* Detalhes de solo: só no piso vetorial. A arte pintada já tem grama,
+          pedras e arbustos; os quarteirões escuros eram os retângulos flutuantes
+          que não pertenciam à paisagem. */}
+        {!groundArt && (
+          <g>
+            {terrainDetails(arena.terrain).map((d, i) => (
+              <TerrainDetailGlyph key={`td${i}`} detail={d} ground={ground} />
+            ))}
+          </g>
+        )}
 
         {/* Obstáculos */}
         {arena.obstacles.map((o) => (
@@ -1787,6 +1717,8 @@ export function BattleArena({
           cam={cam}
           force={territoryForces[i] ?? 0}
           showLabels={!micro}
+          showRegion={!micro}
+          showStreets={!micro}
         />
       )),
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1908,20 +1840,28 @@ export function BattleArena({
 
   return (
     <div className="relative h-full w-full overflow-hidden">
-      {/* Fundo do "teatro de operações": preenche os cantos que a inclinação da
-          câmera expõe (o fundo do campo recua e deixa a mesa à vista). */}
+      {/* Fundo do "teatro de operações": apenas a moldura escura da mesa. A arte do
+          terreno NÃO é repetida aqui — repeti-la criava duas escalas da mesma paisagem
+          e a emenda aparecia como um retângulo flutuando sobre o mapa. */}
       <div
         aria-hidden
-        className="pointer-events-none absolute inset-0 bg-cover bg-center"
-        style={
-          groundArt
-            ? {
-                backgroundImage: `url(${groundArt.src})`,
-                filter: "brightness(1.02) saturate(1.05)",
-              }
-            : { backgroundColor: ground.base }
-        }
+        className="pointer-events-none absolute inset-0"
+        style={{
+          background:
+            "radial-gradient(circle at 50% 42%, oklch(0.19 0.012 82) 0%, oklch(0.09 0.008 80) 68%, oklch(0.05 0.006 80) 100%)",
+        }}
       />
+      {micro && heroUnit && (
+        <div className="pointer-events-none absolute left-3 top-32 z-30 rounded-r-sm border-l border-primary/60 bg-background/55 px-2 py-1 backdrop-blur-[2px]">
+          <p className="font-mono text-[8px] uppercase tracking-[0.26em] text-primary">
+            Visão tática · 2D
+          </p>
+          <p className="font-display text-lg leading-tight text-foreground">{arena.terrain}</p>
+          <p className="font-mono text-[9px] uppercase tracking-wider text-muted-foreground">
+            Campo de batalha em detalhe
+          </p>
+        </div>
+      )}
       {micro && !heroUnit && (
         <>
           {/* MICRO: recorte do mesmo mapa 2D no setor do chanceler. */}
@@ -1946,7 +1886,7 @@ export function BattleArena({
         data-camera-x={cameraFocus?.x ?? WORLD_W / 2}
         data-camera-y={cameraFocus?.y ?? WORLD_H / 2}
         data-camera-zoom={cameraFocus?.zoom ?? 1}
-        className="relative flex h-full w-full items-center justify-center"
+        className="relative flex h-full w-full items-center justify-center overflow-hidden"
       >
         {/* A câmera é uma MATRIZ do SVG (escala uniforme + giro em retrato), aplicada ao
             grupo da cena. O `viewBox` é o palco em pixels de layout, então o encaixe é 1:1
@@ -1965,12 +1905,10 @@ export function BattleArena({
                 : "cursor-grab",
           )}
           style={{
-            transform: cameraMatrix3d(cam, stageW, stageH),
-            transformOrigin: "0 0",
-            transformStyle: "preserve-3d",
-            willChange: "transform",
-            // Arrastar é 1:1; trocar de câmera desliza em vez de saltar.
-            transition: panning ? "none" : "transform 480ms cubic-bezier(0.2, 0.8, 0.2, 1)",
+            // A câmera vive no GRUPO da cena (matriz 2D do SVG), não neste elemento.
+            // Transformar o <svg> em CSS rasterizava o mapa em 210 px e esticava a
+            // textura — era o terreno borrado e o "retângulo flutuante" do close.
+            overflow: "visible",
           }}
           onPointerDown={handlePointerDown}
           onPointerMove={(e) => {
@@ -2081,13 +2019,39 @@ export function BattleArena({
             >
               <line x1="0" y1="0" x2="0" y2="6" stroke="oklch(1 0 0 / 0.09)" strokeWidth="0.7" />
             </pattern>
+            {/* ESTRADA DE TERRA: o ruído desloca a borda do traçado em frações de
+                unidade, quebrando a linha vetorial limpa. A estrada passa a ter
+                contorno irregular, como terra batida sobre a grama. */}
+            <filter
+              id="roadRough"
+              x="-8%"
+              y="-8%"
+              width="116%"
+              height="116%"
+              colorInterpolationFilters="sRGB"
+            >
+              <feTurbulence
+                type="fractalNoise"
+                baseFrequency="0.13"
+                numOctaves="3"
+                seed="9"
+                result="roadNoise"
+              />
+              <feDisplacementMap
+                in="SourceGraphic"
+                in2="roadNoise"
+                scale="0.55"
+                xChannelSelector="R"
+                yChannelSelector="G"
+              />
+              <feGaussianBlur stdDeviation="0.06" />
+            </filter>
           </defs>
 
           {/* O campo inteiro é desenhado em coordenadas do mundo. A câmera (afim +
-            inclinação) vai no PRÓPRIO svg via `matrix3d`; este grupo fica em espaço de
-            mundo. A cena toda — terreno, territórios, estruturas, unidades, projéteis e
-            efeitos — vive aqui. */}
-          <g>
+            inclinação achatada em Y) vai NESTE grupo, em espaço de mundo. A cena toda —
+            terreno, territórios, estruturas, unidades, projéteis e efeitos — vive aqui. */}
+          <g transform={cameraMatrix2d(cam)}>
             {/* ESPESSURA DA MESA: uma laje escura deslocada para baixo dá ao campo o
                 volume de uma mesa de guerra física, em vez de um retângulo flutuando. */}
             <rect
@@ -2100,61 +2064,132 @@ export function BattleArena({
             />
             {groundLayer}
 
-            {/* TRÊS SETORES: a metade aliada, o corredor neutro e o terço inimigo.
-                No início o terceiro setor é névoa: só campo a dominar e construir. */}
-            <g pointerEvents="none" data-testid="sector-zones">
-              <rect
-                x={0}
-                y={0}
-                width={WORLD_W / 3}
-                height={WORLD_H}
-                fill="var(--ally)"
-                opacity="0.045"
-              />
-              <rect
-                x={WORLD_W / 3}
-                y={0}
-                width={WORLD_W / 3}
-                height={WORLD_H}
-                fill="oklch(0.62 0.02 85)"
-                opacity="0.03"
-              />
-              <line
-                x1={WORLD_W / 3}
-                y1={0}
-                x2={WORLD_W / 3}
-                y2={WORLD_H}
-                stroke="oklch(1 0 0 / 0.16)"
-                strokeWidth="0.35"
-                strokeDasharray="2 1.6"
-              />
-              <line
-                x1={(WORLD_W * 2) / 3}
-                y1={0}
-                x2={(WORLD_W * 2) / 3}
-                y2={WORLD_H}
-                stroke="oklch(1 0 0 / 0.2)"
-                strokeWidth="0.45"
-                strokeDasharray="2 1.2"
-              />
-              {[
-                { x: WORLD_W / 6, label: "SEU SETOR" },
-                { x: WORLD_W / 2, label: "CORREDOR NEUTRO" },
-                { x: (WORLD_W * 5) / 6, label: "SETOR INIMIGO" },
-              ].map((z) => (
-                <text
-                  key={z.label}
-                  transform={uprightText(cam, z.x, 5.5)}
-                  textAnchor="middle"
-                  fill="oklch(0.92 0.01 90 / 0.55)"
-                  fontFamily="var(--font-mono)"
-                  fontSize="3.2"
-                  letterSpacing="0.4"
-                >
-                  {z.label}
-                </text>
-              ))}
-            </g>
+            {/* CAMADAS DE MAPA (só no MACRO): moldura, divisória das metades e zonas
+                de desdobramento são leitura estratégica, não topografia. No APROXIMAR
+                elas saem do terreno — a visão tática mostra o campo, não a folha do
+                mapa por cima dele. */}
+            {!micro && (
+              <g pointerEvents="none" data-testid="map-frame">
+                <rect
+                  x="0.9"
+                  y="0.9"
+                  width={WORLD_W - 1.8}
+                  height={WORLD_H - 1.8}
+                  fill="none"
+                  stroke="oklch(0.66 0.05 82 / 0.24)"
+                  strokeWidth="0.6"
+                />
+                <rect
+                  x="2"
+                  y="2"
+                  width={WORLD_W - 4}
+                  height={WORLD_H - 4}
+                  fill="none"
+                  stroke="oklch(0 0 0 / 0.3)"
+                  strokeWidth="0.3"
+                />
+                <line
+                  x1={WORLD_W}
+                  y1="0"
+                  x2="0"
+                  y2={WORLD_H}
+                  stroke="oklch(0 0 0 / 0.14)"
+                  strokeWidth="0.3"
+                  strokeDasharray="2 2"
+                />
+                <line
+                  x1={WORLD_W - 0.4}
+                  y1="0"
+                  x2={-0.4}
+                  y2={WORLD_H}
+                  stroke="oklch(0.7 0.04 82 / 0.05)"
+                  strokeWidth="0.2"
+                  strokeDasharray="2 2"
+                />
+              </g>
+            )}
+
+            {/* Zonas de desdobramento: no macro são referência; no APROXIMAR só
+                aparecem durante a operação de envio (aí têm função). */}
+            {(!micro || operationActive) &&
+              (["red", "blue"] as Side[]).map((s) => {
+                const z = arena.deployZone[s];
+                const active = operationActive && s === ally;
+                return (
+                  <rect
+                    key={s}
+                    x={z.x}
+                    y={z.y}
+                    width={z.w}
+                    height={z.h}
+                    fill={active ? sideColor(s) : "none"}
+                    fillOpacity={active ? 0.12 : 0}
+                    stroke={sideColor(s)}
+                    strokeOpacity={active ? 0.75 : 0.3}
+                    strokeDasharray="1.5 1.5"
+                    strokeWidth={active ? 0.5 : 0.3}
+                    pointerEvents="none"
+                  />
+                );
+              })}
+
+            {/* TRÊS SETORES: leitura ESTRATÉGICA do mapa. No APROXIMAR as faixas e
+                as linhas divisórias saem — o terreno tem de ler como campo contínuo. */}
+            {!micro && (
+              <g pointerEvents="none" data-testid="sector-zones">
+                <rect
+                  x={0}
+                  y={0}
+                  width={WORLD_W / 3}
+                  height={WORLD_H}
+                  fill="var(--ally)"
+                  opacity="0.045"
+                />
+                <rect
+                  x={WORLD_W / 3}
+                  y={0}
+                  width={WORLD_W / 3}
+                  height={WORLD_H}
+                  fill="oklch(0.62 0.02 85)"
+                  opacity="0.03"
+                />
+                <line
+                  x1={WORLD_W / 3}
+                  y1={0}
+                  x2={WORLD_W / 3}
+                  y2={WORLD_H}
+                  stroke="oklch(1 0 0 / 0.16)"
+                  strokeWidth="0.35"
+                  strokeDasharray="2 1.6"
+                />
+                <line
+                  x1={(WORLD_W * 2) / 3}
+                  y1={0}
+                  x2={(WORLD_W * 2) / 3}
+                  y2={WORLD_H}
+                  stroke="oklch(1 0 0 / 0.2)"
+                  strokeWidth="0.45"
+                  strokeDasharray="2 1.2"
+                />
+                {[
+                  { x: WORLD_W / 6, label: "SEU SETOR" },
+                  { x: WORLD_W / 2, label: "CORREDOR NEUTRO" },
+                  { x: (WORLD_W * 5) / 6, label: "SETOR INIMIGO" },
+                ].map((z) => (
+                  <text
+                    key={z.label}
+                    transform={uprightText(cam, z.x, 5.5)}
+                    textAnchor="middle"
+                    fill="oklch(0.92 0.01 90 / 0.55)"
+                    fontFamily="var(--font-mono)"
+                    fontSize="3.2"
+                    letterSpacing="0.4"
+                  >
+                    {z.label}
+                  </text>
+                ))}
+              </g>
+            )}
 
             {/* REGIÕES TERRITORIAIS: o campo inteiro particionado em áreas completas
                 (um polígono por ponto de expansão). Conquistar pinta a área toda. */}
@@ -2691,14 +2726,9 @@ export function BattleArena({
             className="h-full w-full"
             viewBox={`0 0 ${stageW} ${stageH}`}
             preserveAspectRatio="xMidYMid meet"
-            style={{
-              transform: cameraMatrix3d(cam, stageW, stageH),
-              transformOrigin: "0 0",
-              transformStyle: "preserve-3d",
-            }}
           >
             {!micro && (
-              <g>
+              <g transform={cameraMatrix2d(cam)}>
                 {state.structures
                   .filter(
                     (s) =>
@@ -3957,12 +3987,19 @@ function TerritoryGlyph({
   cam,
   force,
   showLabels = true,
+  showRegion = true,
+  showStreets = true,
 }: {
   territory: Territory;
   region: Polygon;
   cam?: Pick<Camera, "rotateDeg" | "tiltDeg">;
   force: number;
   showLabels?: boolean;
+  /** No APROXIMAR o polígono de Voronoi sai: pintar áreas translúcidas sobre a foto
+   *  era a "folha" que não pertencia ao terreno. O marcador de captura permanece. */
+  showRegion?: boolean;
+  /** Arruamento desenhado a régua: só no mapa estratégico, nunca sobre o terreno. */
+  showStreets?: boolean;
 }) {
   const owned = t.owner !== "neutro";
   const color = owned ? sideColor(t.owner as Side) : "oklch(0.74 0.025 85)";
@@ -3977,7 +4014,7 @@ function TerritoryGlyph({
       {/* REGIÃO: a ÁREA INTEIRA do território (polígono de Voronoi). A cor de posse
           cobre o polígono — conquistar pinta a região, não um ponto solto. A borda
           clara é a "linha de mapa" que separa um território do vizinho. */}
-      {path && (
+      {showRegion && path && (
         <>
           <path
             d={path}
@@ -4050,7 +4087,7 @@ function TerritoryGlyph({
       />
       {/* CIDADE: arruamento interno + cerca no contorno. A cerca abre brechas conforme a
           captura inimiga avança. */}
-      {owned && <TerritoryStreets t={t} color={color} />}
+      {owned && showStreets && <TerritoryStreets t={t} color={color} />}
       {owned && <TerritoryFence t={t} color={color} breach={breach} />}
       {/* VILAREJO: oficina especializada do território. Casas baixas + etiqueta da
           peça que ele fabrica e barra de obra. Um vilarejo de blindados vale mais que

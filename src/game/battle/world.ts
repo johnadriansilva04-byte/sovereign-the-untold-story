@@ -189,11 +189,24 @@ export interface Camera {
 }
 
 /**
- * Converte a câmera numa matriz `matrix3d` do CSS, aplicada ao próprio `svg` com
- * `transform-origin` no centro do palco. O giro no plano já está embutido na afim `A`
- * (`a`..`f`); aqui só entra a inclinação `P · Rx(−tilt) · A`, que deita a mesa em torno do
- * eixo horizontal do palco. Como o `matrix3d` é aplicado em torno do MESMO centro
- * (`originX`/`originY`), a composição fecha exatamente com `projectPoint` (usado no toque).
+ * Câmera como MATRIZ 2D do SVG. A "inclinação da mesa" (`Rx(−tilt)`) aplicada a um
+ * plano z=0 é apenas uma compressão de Y por `cos(tilt)` em torno de `originY` — não
+ * precisa de `matrix3d` em CSS. Aplicar a matriz no GRUPO da cena (e não no elemento
+ * `<svg>`) deixa o navegador rasterizar imagens e vetores na resolução final: o terreno
+ * não borra no close e a cena não é recortada num retângulo flutuante.
+ */
+export function cameraMatrix2d(cam: Camera): string {
+  const ct = Math.cos((cam.tiltDeg * Math.PI) / 180);
+  const f = (v: number) => Number(v.toFixed(6));
+  return `matrix(${f(cam.a)} ${f(cam.b * ct)} ${f(cam.c)} ${f(cam.d * ct)} ${f(cam.e)} ${f(
+    ct * cam.f + cam.originY * (1 - ct),
+  )})`;
+}
+
+/**
+ * Câmera como matriz `matrix3d` do CSS, aplicada ao próprio `svg` com
+ * `transform-origin` no centro do palco. Mantida para compatibilidade; a arena usa
+ * `cameraMatrix2d` no grupo da cena para não perder nitidez no zoom.
  */
 export function cameraMatrix3d(cam: Camera, w: number, h: number): string {
   const t = (cam.tiltDeg * Math.PI) / 180;
@@ -326,8 +339,14 @@ export function cameraFor(
   // ENQUADRAMENTO: com zoom, o foco não pode sair do mundo — senão sobra uma faixa
   // preta enorme acima/abaixo da cidade. O centro desliza até a borda e o terreno
   // continua cobrindo a tela toda.
-  const viewW = w / scale;
-  const viewH = visH / scale;
+  //
+  // A inclinação comprime Y por `cos(tilt)`: a área visível do mundo é MAIOR que
+  // `visH/scale`. Ignorar isso deixava a câmera mostrar dezenas de unidades além da
+  // borda superior (a faixa vazia acima do mapa). A correção usa a projeção real.
+  const ct = Math.max(0.15, Math.cos((tiltDeg * Math.PI) / 180));
+  const rotPad = Math.max(0.5, Math.cos(rad));
+  const viewW = w / (scale * rotPad);
+  const viewH = visH / (scale * ct * rotPad);
   const clamp = (v: number, min: number, max: number) => Math.max(min, Math.min(max, v));
   if (clampFocus) {
     fx = viewW >= WORLD_W ? WORLD_W / 2 : clamp(rawFx, viewW / 2, WORLD_W - viewW / 2);

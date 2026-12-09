@@ -679,15 +679,19 @@ describe("interface da batalha", () => {
     const stage = container.querySelector('[data-testid="battle-stage"]') as HTMLElement;
     expect(stage).toBeTruthy();
     const svg = container.querySelector("svg")!;
-    // A câmera vira uma `matrix3d` no PRÓPRIO svg: a mesa é vista em diagonal (giro no
-    // plano + inclinação). Não usamos `perspective()` do CSS nem `rotateX` solto — a
-    // matriz é única, invertível e o toque desfaz exatamente ela.
+    // A câmera vira uma matriz 2D no GRUPO da cena: a mesa é vista em diagonal (giro no
+    // plano + inclinação achatada em Y). Não usamos `matrix3d`/`perspective()`/`rotateX`
+    // no <svg>, que rasterizavam o mapa em baixa resolução e recortavam a cena num
+    // retângulo flutuante.
     const style = svg.getAttribute("style") ?? "";
-    expect(style).toContain("matrix3d(");
+    const scene = svg.querySelector("g[transform]");
+    const matrix = scene?.getAttribute("transform") ?? "";
+    expect(matrix).toMatch(/^matrix\(/);
+    expect(style).not.toMatch(/matrix3d\(/);
     expect(style).not.toMatch(/perspective\(/);
     expect(style).not.toMatch(/rotateX\(/);
-    // a cena vive num grupo em espaço de mundo (a transformação foi para o svg)
-    expect(svg.querySelector("g")).toBeTruthy();
+    // a cena vive num grupo em espaço de mundo (a transformação foi para o grupo)
+    expect(scene).toBeTruthy();
     // o mapeamento palco↔mundo é inverso exato (o toque cai onde o jogador aponta)
     for (const [wx, wy] of [
       [8, 23],
