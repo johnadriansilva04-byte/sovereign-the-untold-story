@@ -184,6 +184,10 @@ const ACCEL_RATE = 6.5; // unidades de velocidade por segundo ao acelerar
 const ACCEL_HERO = 16;
 const ACCEL_DECEL = 9; // frenagem mais firme que a arrancada
 const BRAKE_DIST = 6; // distância do alvo em que a unidade começa a frear
+// RITMO DE MARCHA: fator GLOBAL do mundo físico. Reduz todas as categorias sem
+// apagar as diferenças entre infantaria, engenheiros, veículos e drones. É lido
+// pelo motor, não pela câmera — trocar MACRO/APROXIMAR não muda a velocidade.
+const WORLD_MOVE_SCALE = 0.7;
 const MAX_EFFECTS = 300; // efeitos transitórios simultâneos
 const MAX_DECALS = 150; // marcas de guerra simultâneas
 
@@ -3143,6 +3147,7 @@ function updateUnit(state: BattleState, u: BattleUnit, dt: number): void {
       !u.builder &&
       !u.engaged &&
       !u.crewTargetId &&
+      !u.escortId &&
       dist(u.x, u.y, goal.x, goal.y) > ROAD_MIN_DIST
     ) {
       const wp = roadWaypoint(state, u, goal.x, goal.y);
@@ -6137,8 +6142,8 @@ function roadWaypoint(
 // rápido — é a peça que o jogador dirige diretamente.
 function stepSpeed(u: BattleUnit, desired: number, dt: number, distLeft: number): number {
   const brake = distLeft < BRAKE_DIST ? Math.max(0.25, distLeft / BRAKE_DIST) : 1;
-  const target = desired * brake;
-  const cur = u.speedCur ?? desired;
+  const target = desired * brake * WORLD_MOVE_SCALE;
+  const cur = u.speedCur ?? target;
   const rate = target > cur ? (u.hero ? ACCEL_HERO : ACCEL_RATE) : ACCEL_DECEL;
   u.speedCur = cur + Math.max(-rate * dt, Math.min(rate * dt, target - cur));
   // Devolve a DISTÂNCIA do tick (velocidade × dt), não a velocidade.

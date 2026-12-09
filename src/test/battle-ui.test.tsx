@@ -575,7 +575,7 @@ describe("interface da batalha", () => {
     expect(svg.querySelector(`[data-testid="territory-force-${owned.id}"]`)).toBeTruthy();
   });
 
-  it("território dominado desenha cerca e o minimapa fica sempre visível", () => {
+  it("território dominado desenha cerca e o minimapa foi removido da interface", () => {
     const config = buildBattleConfig({
       nation: defaultNation,
       mission: missionById("m-apagao"),
@@ -624,7 +624,7 @@ describe("interface da batalha", () => {
     );
     const broken = breached.querySelector(`[data-testid="territory-fence-${owned.id}"]`)!;
     expect(broken.querySelectorAll("line").length).toBe(0);
-    expect(screen.getAllByTestId("battle-minimap").length).toBeGreaterThan(0);
+    expect(screen.queryAllByTestId("battle-minimap").length).toBe(0);
   });
 
   it("menu contextual de mandatos comanda a tropa e produz no canteiro", () => {
@@ -774,7 +774,7 @@ describe("interface da batalha", () => {
     }
   });
 
-  it("foco da câmera aproxima no ponto e mantém o mapa visível no minimapa", () => {
+  it("foco da câmera aproxima no ponto e recorta o mapa", () => {
     const w = 1000;
     const h = 600;
     const fx = WORLD_W / 2;
@@ -784,7 +784,7 @@ describe("interface da batalha", () => {
     // O ponto focado fica no centro da ÁREA VISÍVEL (abaixo do HUD).
     expect(center.x).toBeCloseTo(w / 2, 0);
     expect(center.y).toBeCloseTo(HUD_TOP_INSET + (h - FIELD_BOTTOM_PAD - HUD_TOP_INSET) / 2, 0);
-    // Com zoom 2 os cantos saem do palco: é isso que o minimapa compensa.
+    // Com zoom 2 os cantos saem do palco: a câmera recorta o teatro.
     const corners = [
       [0, 0],
       [WORLD_W, 0],

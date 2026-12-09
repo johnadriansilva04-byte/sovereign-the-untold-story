@@ -9,6 +9,7 @@ import type {
   Arena,
   Card,
   Commander,
+  ControlPoint,
   Doctrine,
   DoctrineModifier,
   MilitaryCard,
@@ -1526,10 +1527,18 @@ function standardTerritories(): Territory[] {
   // Espelho 180° em torno do centro do campo de projeto (50, 23): troca as bases de ponta.
   const mirror = (x: number, y: number): [number, number] => [100 - x, 46 - y];
   const list: Territory[] = [
+    // SETORES DE PONTA (M1/M5): cada um precisa de espaço de construção próprio, não
+    // apenas da base principal. Estes postos são neutros e capturáveis como qualquer
+    // outro território; não mudam a captura, só dão ao setor uma malha jogável.
+    terr("t-m1a", "Posto Oeste", 5, 22, 4),
+    terr("t-m1b", "Vau do Oeste", 9, 38, 4),
+    terr("t-m5a", "Posto Leste", 95, 10, 4),
+    terr("t-m5b", "Cume Leste", 93, 28, 4),
     // BASES NEUTRAS no eixo perpendicular à diagonal: instalações militares já erguidas,
     // de ninguém. São o prêmio central — quem as toma ganha posição sem construir.
     terr("bn-n", "Base Neutra Norte", 57, 8, 6, true),
     terr("bn-s", "Base Neutra Sul", 35, 38, 6, true),
+    terr("bn-e", "Base Neutra Leste", 74, 28, 6, true),
     // NÓ ESTRATÉGICO central: quem o domina dobra a renda territorial e acelera a
     // produção em 25%. É o prêmio que decide a partida — não basta ter mais territórios,
     // é preciso segurar o cruzamento que liga os dois lados.
@@ -2001,13 +2010,17 @@ function moduleRivers(): WaterBand[] {
   const push = (id: string, from: [number, number], to: [number, number], bridges: Rect[] = []) => {
     bands.push({ id, from, to, width, bridges, course: "rio-principal" });
   };
-  const bridgeRects = (x: number): Rect[] =>
-    [0.32, 0.68].map((f) => ({
+  // UMA passagem por fronteira: o setor não pode ser vazado por duas pontes nas
+  // extremidades. A ponte central obriga a coluna a atravessar o território e
+  // converge a progressão M1→M2→M3→M4→M5 por um único gargalo.
+  const bridgeRects = (x: number): Rect[] => [
+    {
       x: x - 4,
-      y: WORLD_H * f - 4.5,
+      y: WORLD_H * 0.5 - 4.5,
       w: 8,
       h: 9,
-    }));
+    },
+  ];
 
   // Trecho 1: desce pela primeira fronteira.
   push("rio-curso-v1", [boundaries[0]!, -12], [boundaries[0]!, bottomY], bridgeRects(boundaries[0]!));
@@ -2110,10 +2123,12 @@ function moduleRoads(territories: Territory[]): NonNullable<Arena["roads"]> {
   const roads: NonNullable<Arena["roads"]> = [];
   const MODULES = 5;
   const riverX = (k: number) => (WORLD_W / MODULES) * k;
-  const BANK = 4.75; // meia-lâmina (2.25) + folga (2.5): a cabeceira da ponte
+  const BANK = 5.25; // meia-lâmina (2.25) + folga: a cabeceira da ponte única
   const northY = WORLD_H * 0.32;
   const southY = WORLD_H * 0.68;
   const midY = (northY + southY) / 2;
+  // A ponte única fica no meio da fronteira; a estrada central leva até ela.
+  const bridgeY = WORLD_H * 0.5;
 
   const pickTerritories = (
     list: Territory[],
@@ -2204,6 +2219,25 @@ function moduleRoads(territories: Territory[]): NonNullable<Arena["roads"]> {
     const north = inside.filter((t) => t.y < WORLD_H * 0.55);
     const south = inside.filter((t) => t.y >= WORLD_H * 0.45);
 
+    // ROTA CENTRAL: liga a cabeceira da ponte de entrada à da ponte de saída,
+    // passando pelos territórios do meio. É o eixo que a coluna usa para atravessar
+    // o setor; as rotas norte/sul continuam como ruas internas.
+    const cInner = pickTerritories(inside, WORLD_H * 0.18, WORLD_H * 0.82, mid, bridgeY);
+    const keepOffRiver = (pts: [number, number][]): [number, number][] =>
+      pts.map(([x, y]) => {
+        let nx = x;
+        for (let k = 1; k < MODULES; k += 1) {
+          const rx = riverX(k);
+          if (Math.abs(nx - rx) < 4.2) nx = rx + (nx < rx ? -4.2 : 4.2);
+        }
+        return [nx, y];
+      });
+    const cRoad = keepOffRiver(
+      smoothRoad(wanderRoad([[xL, bridgeY], ...cInner, [xR, bridgeY]], `central-m${m}`)),
+    );
+    roads.push({ id: `estrada-central-m${m}`, module: m, points: cRoad });
+    addSpurs(inside, cRoad, WORLD_H * 0.18, WORLD_H * 0.82, "c", m);
+
     const nInner = pickTerritories(north, WORLD_H * 0.14, WORLD_H * 0.52, mid, northY);
     const nRoad = smoothRoad(
       wanderRoad([[xL, northY], ...nInner, [xR, northY]], `norte-m${m}`),
@@ -2267,9 +2301,41 @@ function toWorldArena(a: Arena): Arena {
           };
         });
   const territories = a.territories.map((t) => ({ ...t, x: sx(t.x), y: dy(t.y) }));
+  // PONTOS DE CONTROLE DE PONTA: M1 e M5 não podem ser só corredor de passagem.
+  // Cada ponta ganha um posto neutro no seu próprio setor, com o mesmo peso de um
+  // ponto de flanco; a mecânica de captura/pontuação é a existente.
+  const sectorPoints: ControlPoint[] = moduleMap
+    ? [
+        {
+          id: "cp-m1",
+          name: "Marco Oeste",
+          sector: "oeste",
+          x: sx(8),
+          y: dy(23),
+          radius: 7,
+          value: 1,
+          owner: "neutro",
+          progress: { blue: 0, red: 0 },
+        },
+        {
+          id: "cp-m5",
+          name: "Marco Leste",
+          sector: "leste",
+          x: sx(92),
+          y: dy(23),
+          radius: 7,
+          value: 1,
+          owner: "neutro",
+          progress: { blue: 0, red: 0 },
+        },
+      ]
+    : [];
   return {
     ...a,
-    controlPoints: a.controlPoints.map((p) => ({ ...p, x: sx(p.x), y: dy(p.y) })),
+    controlPoints: [
+      ...a.controlPoints.map((p) => ({ ...p, x: sx(p.x), y: dy(p.y) })),
+      ...sectorPoints,
+    ],
     territories,
     ...(moduleMap ? { roads: moduleRoads(territories), bridgesPrebuilt: true } : {}),
     structures: a.structures.map((s) => ({ ...s, x: sx(s.x), y: dy(s.y) })),

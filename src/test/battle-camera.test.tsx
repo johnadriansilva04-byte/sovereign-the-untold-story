@@ -6,6 +6,14 @@ import { BattleScreen } from "@/components/battle/BattleScreen";
 import { commanders, startingDeck } from "@/game/battle/catalog";
 import { createBattle } from "@/game/battle/engine";
 import { buildBattleConfig, defaultNation, missionById } from "@/game/battle/missions";
+import {
+  cameraFor,
+  projectPoint,
+  FIELD_BOTTOM_PAD,
+  HUD_TOP_INSET,
+  WORLD_H,
+  WORLD_W,
+} from "@/game/battle/world";
 
 import { ProfileProvider } from "@/game/progress/store";
 
@@ -66,15 +74,55 @@ describe("câmera de comando", () => {
     const stage = screen.getByTestId("battle-stage");
     const macroUnits = stage.querySelectorAll("[data-unit]").length;
     expect(macroUnits).toBeGreaterThan(1);
+    const macroUnitScale = Number(
+      stage.querySelector("[data-unit]")!.getAttribute("data-view-scale"),
+    );
 
     fireEvent.click(screen.getByTestId("camera-micro"));
     // O APROXIMAR é o MESMO mundo: nenhuma unidade some por causa do recorte de raio.
     // A câmera é que recorta a tela; o conjunto de peças continua completo.
     expect(stage.querySelectorAll("[data-unit]").length).toBe(macroUnits);
     expect(stage.querySelector('[data-hero="true"]')).toBeTruthy();
+    const microUnitScale = Number(
+      stage.querySelector("[data-unit]")!.getAttribute("data-view-scale"),
+    );
+    // O MACRO é visão estratégica: as peças são menores que no close.
+    expect(macroUnitScale).toBeLessThan(microUnitScale);
 
     fireEvent.click(screen.getByTestId("camera-macro"));
     expect(stage.querySelectorAll("[data-unit]").length).toBe(macroUnits);
+  });
+
+  it("a vista de setor encaixa o setor inteiro sem cortar topo/base", () => {
+    const w = 1600;
+    const h = 900;
+    const bounds = { west: 0, east: 46, north: 0, south: WORLD_H };
+    const cam = cameraFor(
+      w,
+      h,
+      "table",
+      { x: 23, y: WORLD_H / 2, zoom: 1 },
+      false,
+      HUD_TOP_INSET,
+      bounds,
+    );
+    const pts = (
+      [
+        [bounds.west, bounds.north],
+        [bounds.east, bounds.north],
+        [bounds.west, bounds.south],
+        [bounds.east, bounds.south],
+      ] as Array<[number, number]>
+    ).map(([x, y]) => projectPoint(cam, x, y));
+    const xs = pts.map((p) => p.x);
+    const ys = pts.map((p) => p.y);
+    // O retângulo do setor fica DENTRO do palco: topo/base não são cortados.
+    expect(Math.min(...xs)).toBeGreaterThanOrEqual(-1);
+    expect(Math.max(...xs)).toBeLessThanOrEqual(w + 1);
+    expect(Math.min(...ys)).toBeGreaterThanOrEqual(HUD_TOP_INSET - 1);
+    expect(Math.max(...ys)).toBeLessThanOrEqual(h - FIELD_BOTTOM_PAD + 1);
+    // E é um setor, não o mundo inteiro: a largura projetada é bem menor que o palco.
+    expect(Math.max(...xs) - Math.min(...xs)).toBeLessThan(w * 0.7);
   });
 
   it("o terço inimigo começa em névoa e revela quando uma força aliada avança", () => {
@@ -160,6 +208,44 @@ describe("câmera de comando", () => {
     expect(screen.queryByTestId("module-m1")).toBeNull();
     expect(screen.queryByTestId("module-m5")).toBeNull();
     expect(Number(screen.getByTestId("battle-stage").dataset["cameraZoom"])).toBe(1);
+    expect(screen.getByTestId("battle-stage").dataset["sector"]).toBe("M3");
+    expect(screen.getByTestId("sector-tab-m3")).toHaveAttribute("aria-pressed", "true");
+    // A barra M1–M5 abre qualquer setor sem voltar ao macro.
+    fireEvent.click(screen.getByTestId("sector-tab-m1"));
+    expect(screen.getByTestId("sector-chip")).toHaveTextContent("M1");
+    expect(screen.getByTestId("battle-stage").dataset["sector"]).toBe("M1");
+  });
+
+  it("M1 tem espaço de construção e posto de controle próprios", () => {
+    const config = buildBattleConfig({
+      nation: defaultNation,
+      mission: missionById("m-apagao"),
+      deck: startingDeck,
+      commander: commanders[0]!,
+      doctrine: commanders[0]!.doctrine,
+      seed: 7,
+    });
+    const state = createBattle(config);
+    render(
+      <BattleArena
+        state={state}
+        selectedUnitId={null}
+        onSelectUnit={vi.fn()}
+        onMoveSelected={vi.fn()}
+        onMoveGroup={vi.fn()}
+        operationActive={false}
+        baseLabels={{}}
+        originId={null}
+        destination={null}
+        onPickOrigin={vi.fn()}
+        onPickDestination={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByTestId("module-m1"));
+    expect(screen.getByTestId("territory-t-m1a")).toBeTruthy();
+    expect(screen.getByTestId("territory-t-m1b")).toBeTruthy();
+    expect(screen.getByTestId("territory-t-nw")).toBeTruthy();
+    expect(screen.getByTestId("control-point-cp-m1")).toBeTruthy();
   });
 
   it("MACRO mostra força e composição do setor; MICRO esconde os rótulos", () => {

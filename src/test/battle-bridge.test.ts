@@ -4,6 +4,7 @@ import { arenaById, commanders, startingDeck } from "@/game/battle/catalog";
 import { createBattle, deploy, stepBattle } from "@/game/battle/engine";
 import { buildBattleConfig, defaultNation, missionById } from "@/game/battle/missions";
 import type { BattleState, Side } from "@/game/battle/types";
+import { WORLD_H } from "@/game/battle/world";
 
 function testConfig() {
   return {
@@ -40,6 +41,19 @@ function place(state: BattleState, side: Side, cardId: string, x: number, y: num
   cfg.units = cfg.units.filter((u) => u.alive);
   return unit;
 }
+
+describe("pontes do teatro", () => {
+  it("cada fronteira tem uma única passagem, no centro do setor", () => {
+    const arena = arenaById("arena-cidade");
+    const bands = (arena.water ?? []).filter((w) => w.bridges.length > 0);
+    expect(bands).toHaveLength(4);
+    for (const band of bands) {
+      expect(band.bridges).toHaveLength(1);
+      const bridge = band.bridges[0]!;
+      expect(bridge.y + bridge.h / 2).toBeCloseTo(WORLD_H / 2, 4);
+    }
+  });
+});
 
 describe("travessia por ponte construída", () => {
   it("atravessa o rio alinhada ao tabuleiro e sem pisar na água", () => {

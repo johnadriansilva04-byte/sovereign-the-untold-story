@@ -92,23 +92,20 @@ const MODULE_GROUPS: {
   { label: "M5", name: "Sudeste", x: 189, y: 12, focusX: 179, focusY: 150 },
 ];
 
-/** Recorte do setor: a coluna inteira + a cabeceira da ponte de saída. O setor M5
- *  não tem saída a leste, então inclui a ponte de entrada a oeste. */
+/** Recorte do setor: a coluna inteira + a ponte de saída (meia largura do tabuleiro).
+ *  O setor M5 não tem saída a leste, então inclui a ponte de entrada a oeste.
+ *  A borda NÃO invade o miolo do setor vizinho: só a cabeceira da ponte, que é o
+ *  conector entre os dois mapas. */
+const SECTOR_BRIDGE_PAD = 4;
 function sectorBounds(index: number) {
   const width = WORLD_W / MODULE_GROUPS.length;
   const x0 = index * width;
   const x1 = x0 + width;
-  // M1 entra pela borda oeste; M2–M4 começam logo depois do rio anterior (sem
-  // mostrar a ponte de trás) e terminam com a ponte de saída inteira; M5 entra
-  // pela ponte oeste, já que não tem saída a leste.
   const west =
-    index === 0
-      ? 0
-      : index === MODULE_GROUPS.length - 1
-        ? Math.max(0, x0 - 10)
-        : Math.min(WORLD_W, x0 + 4.5);
-  const east = index === MODULE_GROUPS.length - 1 ? WORLD_W : Math.min(WORLD_W, x1 + 10);
-  return { west, east, x0, x1 };
+    index === 0 ? 0 : Math.max(0, x0 - SECTOR_BRIDGE_PAD);
+  const east =
+    index === MODULE_GROUPS.length - 1 ? WORLD_W : Math.min(WORLD_W, x1 + SECTOR_BRIDGE_PAD);
+  return { west, east, north: 0, south: WORLD_H, x0, x1 };
 }
 /** Terço inimigo do teatro: no início ele é névoa de guerra. Só é revelado quando
  *  uma força aliada cruza a linha ou toma um território do outro lado. */
@@ -1044,194 +1041,6 @@ function TerrainDetailGlyph({
   );
 }
 
-/** MINIMAPA: visão geral sempre visível, com o recorte da câmera quando ela aproxima.
- *  Clicar num ponto leva a câmera para lá (o mapa grande continua atrás). */
-function BattleMinimap({
-  state,
-  focus,
-  hiddenSide,
-  onFocus,
-  cam,
-  stageW,
-  stageH,
-}: {
-  state: BattleState;
-  focus: CameraFocus | null;
-  hiddenSide?: Side | null;
-  onFocus: (x: number, y: number) => void;
-  cam?: Camera;
-  stageW?: number;
-  stageH?: number;
-}) {
-  const W = 168;
-  const H = Math.round((W * WORLD_H) / WORLD_W);
-  const sx = (x: number) => (x / WORLD_W) * W;
-  const sy = (y: number) => (y / WORLD_H) * H;
-  const units = [...state.blue.units, ...state.red.units].filter(
-    (u) => u.alive && (!hiddenSide || u.side !== hiddenSide || u.x < ENEMY_ZONE_X),
-  );
-  const hero = units.find((u) => u.hero);
-  const zoom = focus?.zoom ?? 1;
-  const vw = (WORLD_W / zoom) * (W / WORLD_W);
-  const vh = (WORLD_H / zoom) * (H / WORLD_H);
-  const vx = sx(focus?.x ?? WORLD_W / 2) - vw / 2;
-  const vy = sy(focus?.y ?? WORLD_H / 2) - vh / 2;
-  // O recorte da câmera no minimapa é um POLÍGONO, não um retângulo: em retrato o
-  // campo gira 90° e o viewport real fica inclinado no mapa norte-acima. Antes o
-  // retângulo fixo mentia a área visível e reforçava a leitura de "linha vertical".
-  const viewport =
-    cam && stageW && stageH
-      ? (
-          [
-            [0, 0],
-            [stageW, 0],
-            [stageW, stageH],
-            [0, stageH],
-          ] as Array<[number, number]>
-        ).map(([px, py]) => {
-          const w = stageToWorld(cam, px, py);
-          return `${sx(w.x).toFixed(1)},${sy(w.y).toFixed(1)}`;
-        })
-      : null;
-  const handleClick = (e: ReactPointerEvent<SVGSVGElement>) => {
-    const rect = e.currentTarget.getBoundingClientRect();
-    if (!rect.width || !rect.height) return;
-    onFocus(
-      ((e.clientX - rect.left) / rect.width) * WORLD_W,
-      ((e.clientY - rect.top) / rect.height) * WORLD_H,
-    );
-  };
-  return (
-    <svg
-      data-testid="battle-minimap"
-      aria-label="Minimapa do teatro"
-      viewBox={`0 0 ${W} ${H}`}
-      className="block h-auto w-full cursor-crosshair border border-border/80 bg-background/90 shadow-lg"
-      onPointerDown={handleClick}
-    >
-      <defs>
-        <clipPath id="minimap-clip">
-          <rect width={W} height={H} rx="2" />
-        </clipPath>
-      </defs>
-      <rect width={W} height={H} fill="oklch(0.1 0.01 80)" />
-      {/* RIO: o mesmo curso do mapa grande, para o minimapa não mentir a geografia. */}
-      {(state.config.arena.water ?? []).map((w) => (
-        <line
-          key={`mini-${w.id}`}
-          x1={sx(w.from[0])}
-          y1={sy(w.from[1])}
-          x2={sx(w.to[0])}
-          y2={sy(w.to[1])}
-          stroke="oklch(0.46 0.075 222)"
-          strokeWidth={Math.max(1, (w.width / WORLD_W) * W)}
-          strokeLinecap="round"
-        />
-      ))}
-      {(state.config.arena.water ?? []).flatMap((w) =>
-        w.bridges.map((b, i) => (
-          <rect
-            key={`mini-${w.id}-b${i}`}
-            x={sx(b.x)}
-            y={sy(b.y)}
-            width={Math.max(1.2, (b.w / WORLD_W) * W)}
-            height={Math.max(1.2, (b.h / WORLD_H) * H)}
-            fill="oklch(0.68 0.09 78)"
-          />
-        )),
-      )}
-      {/* ESTRADAS: a malha viária do módulo aparece no minimapa — é por ela que
-          a tropa marcha, então o jogador lê o avanço como quem lê um mapa. */}
-      {(state.config.arena.roads ?? []).map((road) => (
-        <polyline
-          key={road.id}
-          points={road.points.map((p) => `${sx(p[0]).toFixed(1)},${sy(p[1]).toFixed(1)}`).join(" ")}
-          fill="none"
-          stroke="oklch(0.6 0.05 85 / 0.4)"
-          strokeWidth="0.8"
-        />
-      ))}
-      {state.territories.map((t) => (
-        <circle
-          key={t.id}
-          cx={sx(t.x)}
-          cy={sy(t.y)}
-          r={Math.max(2.2, t.radius * (W / WORLD_W) * 0.9)}
-          fill={t.owner === "neutro" ? "oklch(0.55 0.02 85)" : sideColor(t.owner)}
-          fillOpacity={t.strategic ? 0.95 : 0.45}
-          stroke={t.strategic ? "var(--primary)" : "none"}
-          strokeWidth={t.strategic ? 1.1 : 0}
-        />
-      ))}
-      {state.structures.map((s) =>
-        s.alive && (!hiddenSide || s.side !== hiddenSide || s.x < ENEMY_ZONE_X) ? (
-          <rect
-            key={s.id}
-            x={sx(s.x) - 1.6}
-            y={sy(s.y) - 1.6}
-            width={3.2}
-            height={3.2}
-            fill={sideColor(s.side)}
-          />
-        ) : null,
-      )}
-      {units.map((u) => (
-        <circle
-          key={u.id}
-          cx={sx(u.x)}
-          cy={sy(u.y)}
-          r={u.hero ? 2.4 : 1.1}
-          fill={sideColor(u.side)}
-          fillOpacity={u.hero ? 1 : 0.75}
-        />
-      ))}
-      {hero && (
-        <circle
-          cx={sx(hero.x)}
-          cy={sy(hero.y)}
-          r={4.2}
-          fill="none"
-          stroke="var(--primary)"
-          strokeWidth={1.2}
-        />
-      )}
-      {hiddenSide && (
-        <rect
-          x={hiddenSide === "red" ? sx(ENEMY_ZONE_X) : 0}
-          y={0}
-          width={W / 3}
-          height={H}
-          fill="oklch(0.02 0.01 80 / 0.82)"
-          stroke="oklch(1 0 0 / 0.12)"
-          strokeWidth="0.6"
-        />
-      )}
-      {viewport ? (
-        <polygon
-          points={viewport.join(" ")}
-          fill="var(--primary)"
-          fillOpacity="0.08"
-          stroke="var(--primary)"
-          strokeWidth={1.2}
-          clipPath="url(#minimap-clip)"
-        />
-      ) : (
-        zoom > 1 && (
-          <rect
-            x={vx}
-            y={vy}
-            width={vw}
-            height={vh}
-            fill="none"
-            stroke="var(--primary)"
-            strokeWidth={1.2}
-          />
-        )
-      )}
-    </svg>
-  );
-}
-
 export function BattleArena({
   state,
   localSide = "blue",
@@ -1467,13 +1276,9 @@ export function BattleArena({
       setFreeLook(false);
       setCameraFocus({ x: hero.x, y: hero.y, zoom: TACTICAL_ZOOM });
     } else {
-      // Macro não volta ao mapa inteiro: recentra no chanceler, já aproximado.
-      const hero = state[ally].units.find((u) => u.alive && u.hero);
-      setCameraFocus((f) => ({
-        x: hero?.x ?? f?.x ?? WORLD_W / 2,
-        y: hero?.y ?? f?.y ?? WORLD_H / 2,
-        zoom: MACRO_ZOOM,
-      }));
+      // MACRO é a leitura estratégica: os cinco setores juntos, sem seguir o herói
+      // (o zoom 1 já mostra o teatro inteiro; o foco fica no centro do mundo).
+      setCameraFocus({ x: WORLD_W / 2, y: WORLD_H / 2, zoom: MACRO_ZOOM });
     }
     setCameraMode(mode);
     onCameraModeChange?.(mode);
@@ -1542,6 +1347,9 @@ export function BattleArena({
   // Sem medida (SSR/jsdom) cai num palco padrão 16:9 — o mesmo encaixe do navegador.
   const stageW = stageSize?.w ?? 960;
   const stageH = stageSize?.h ?? 540;
+  // SETOR: retângulo do mundo que deve caber INTEIRO no palco. É o mesmo mundo e as
+  // mesmas coordenadas; só o enquadramento muda (um mapa por vez, sem vizinhos).
+  const sectorFit = sectorIndex === null ? null : sectorBounds(sectorIndex);
   // MICRO e MACRO são o MESMO mapa 2D; só mudam o zoom e o centro. A vista de MESA
   // (mesa inclinada) faz a projeção casar com a tela — o campo cobre o palco de
   // fora a fora, sem as faixas vazias da vista aérea, e as peças ganham profundidade.
@@ -1553,17 +1361,26 @@ export function BattleArena({
     displayFocus ?? cameraFocus ?? undefined,
     sectorIndex === null,
     hudTopInset,
+    sectorFit ?? undefined,
   );
   // RECORTE DO SETOR: a vista individual é o mesmo mundo, limitado à coluna do
   // módulo + cabeceira da ponte. Fora do recorte fica o fundo do palco, nunca os
   // outros setores. O polígono é calculado na mesma projeção da câmera.
-  const sectorClip = sectorIndex === null ? null : sectorBounds(sectorIndex);
+  const sectorClip = sectorFit;
   // Fundo do modo setor: o MESMO terreno do setor, ampliado, desfocado e escurecido,
   // preenche as laterais. Não mostra outros módulos nem deixa faixas pretas vazias.
   const coverFocus = displayFocus ?? cameraFocus;
   const camCover =
     sectorIndex !== null && coverFocus
-      ? cameraFor(stageW, stageH, arenaView, { ...coverFocus, zoom: 3.2 }, false, hudTopInset)
+      ? cameraFor(
+          stageW,
+          stageH,
+          arenaView,
+          { ...coverFocus, zoom: 3.2 },
+          false,
+          hudTopInset,
+          sectorFit ?? undefined,
+        )
       : null;
   const sectorClipPoints = sectorClip
     ? [
@@ -1575,13 +1392,14 @@ export function BattleArena({
         .map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`)
         .join(" ")
     : null;
-  // ESCALA DE LEITURA DAS PEÇAS: o mesmo soldado precisa ser reconhecível no mapa
-  // aberto e no close. Nos zooms baixos (principalmente no celular em pé, onde o mundo
-  // encolhe para caber) o glifo ganha um reforço de até 55%; no close o reforço cai a 1
-  // e o tamanho volta a ser puramente geográfico. Não altera raio, alcance nem dano.
+  // ESCALA DE LEITURA DAS PEÇAS: o glifo é dimensionado em PIXELS de tela, não em
+  // unidades do mundo. No MACRO o alvo é pequeno (visão estratégica: soldados e
+  // veículos não podem ocupar quarteirões); no setor sobe um pouco e no close é maior.
+  // O fator é só de DESENHO — raio, alcance, dano e velocidade seguem intactos.
+  const unitTargetPx = cameraMode === "macro" ? 11 : sectorIndex !== null ? 18 : 40;
   const unitViewScale = Math.max(
-    1,
-    Math.min(1.55, 13 / Math.max(1, cameraScale(cam))),
+    0.35,
+    Math.min(1.8, unitTargetPx / (2.7 * Math.max(0.1, cameraScale(cam)))),
   );
   const arena = state.config.arena;
   const ground = GROUND_BY_TERRAIN[arena.terrain] ?? DEFAULT_GROUND;
@@ -1617,6 +1435,7 @@ export function BattleArena({
       cameraFocus ?? undefined,
       sectorIndex === null,
       hudTopInset,
+      sectorFit ?? undefined,
     );
     return stageToWorld(live, clientX - rect.left, clientY - rect.top);
   };
@@ -1914,6 +1733,9 @@ export function BattleArena({
   // congelar a leitura macro numa versão antiga do exército.
   const units = [...state.blue.units, ...state.red.units];
   const micro = cameraMode === "micro";
+  // A vista de SETOR é um mapa inteiro: nomes, regiões e ruas não são "ruído de
+  // close", são a leitura do espaço de construção. O close sem setor continua limpo.
+  const sectorView = sectorIndex !== null;
   // NÉVOA DE GUERRA: o terço inimigo começa fora do mapa tático. A base e as tropas
   // vermelhas só entram na leitura quando uma força azul cruza a linha ou toma um
   // território do outro lado. O motor continua simulando tudo.
@@ -2174,13 +1996,14 @@ export function BattleArena({
           region={regionPolys[i] ?? []}
           cam={cam}
           force={territoryForces[i] ?? 0}
-          showLabels={!micro}
-          showRegion={!micro}
-          showStreets={!micro}
+          showLabels={!micro || sectorView}
+          showRegion={!micro || sectorView}
+          showStreets={!micro || sectorView}
+          labelBounds={sectorFit ?? undefined}
         />
       )),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [territoryKey, regionPolys, cam, micro],
+    [territoryKey, regionPolys, cam, micro, sectorView, sectorFit],
   );
 
   // MENU DE MANDATOS: aparece junto da tropa clicada, não numa barra fixa. A seleção
@@ -2373,6 +2196,8 @@ export function BattleArena({
         data-camera-x={cameraFocus?.x ?? WORLD_W / 2}
         data-camera-y={cameraFocus?.y ?? WORLD_H / 2}
         data-camera-zoom={cameraFocus?.zoom ?? 1}
+        data-camera-scale={cameraScale(cam).toFixed(2)}
+        data-sector={sectorIndex === null ? "" : MODULE_GROUPS[sectorIndex]!.label}
         className="relative flex h-full w-full items-center justify-center overflow-hidden"
       >
         {sectorIndex !== null && camCover && (
@@ -2722,7 +2547,8 @@ export function BattleArena({
                 point={p}
                 cam={cam}
                 hideLabel={
-                  micro ||
+                  (micro && !sectorView) ||
+                  (sectorView && sectorFit !== null && (p.x < sectorFit.west || p.x > sectorFit.east)) ||
                   state.territories.some((t) => t.base && Math.hypot(t.x - p.x, t.y - p.y) < 10)
                 }
               />
@@ -2730,9 +2556,20 @@ export function BattleArena({
 
             {/* Estruturas */}
             {state.structures
-              .filter((s) => !(fog && s.side === foe && s.x >= ENEMY_ZONE_X))
+              .filter(
+                (s) =>
+                  !(fog && s.side === foe && s.x >= ENEMY_ZONE_X) &&
+                  (!sectorView ||
+                    sectorFit === null ||
+                    (s.x >= sectorFit.west && s.x <= sectorFit.east)),
+              )
               .map((s) => (
-                <StructureGlyph key={s.id} structure={s} cam={cam} showStatus={!micro} />
+                <StructureGlyph
+                  key={s.id}
+                  structure={s}
+                  cam={cam}
+                  showStatus={!micro || sectorView}
+                />
               ))}
 
             {/* Zonas de efeito (fumaça, gás, reconhecimento) */}
@@ -3131,6 +2968,31 @@ export function BattleArena({
           </div>
         )}
         {sectorIndex !== null && (
+          <div
+            data-testid="sector-tabs"
+            className="pointer-events-auto grid w-full grid-cols-5 overflow-hidden border border-primary/35 bg-background/85 shadow-lg backdrop-blur-sm"
+          >
+            {MODULE_GROUPS.map((group, index) => (
+              <button
+                key={group.label}
+                type="button"
+                data-testid={`sector-tab-${group.label.toLowerCase()}`}
+                aria-pressed={sectorIndex === index}
+                title={`Abrir ${group.label} · ${group.name}`}
+                onClick={() => focusModule(index)}
+                className={cn(
+                  "border-r border-border/50 px-0.5 py-1 font-mono text-[8px] font-bold uppercase tracking-[0.08em] transition last:border-r-0",
+                  sectorIndex === index
+                    ? "bg-primary text-primary-foreground"
+                    : "text-muted-foreground hover:bg-primary/10 hover:text-primary",
+                )}
+              >
+                {group.label}
+              </button>
+            ))}
+          </div>
+        )}
+        {sectorIndex !== null && (
           <div className="pointer-events-auto grid w-full grid-cols-2 overflow-hidden border border-primary/35 bg-background/85 shadow-lg backdrop-blur-sm">
             <button
               type="button"
@@ -3198,20 +3060,6 @@ export function BattleArena({
               Distribuição militar
             </span>
           </button>
-        </div>
-        <div className="pointer-events-auto hidden w-40 border border-border/70 bg-background/80 p-0.5 backdrop-blur-sm sm:block">
-          <BattleMinimap
-            state={state}
-            focus={displayFocus ?? cameraFocus}
-            hiddenSide={fog ? foe : null}
-            cam={cam}
-            stageW={stageW}
-            stageH={stageH}
-            onFocus={(x, y) => {
-              chooseCameraMode("macro");
-              setCameraFocus({ x, y, zoom: 1.8 });
-            }}
-          />
         </div>
       </div>
 
@@ -4643,6 +4491,7 @@ function TerritoryGlyph({
   showLabels = true,
   showRegion = true,
   showStreets = true,
+  labelBounds,
 }: {
   territory: Territory;
   region: Polygon;
@@ -4654,6 +4503,9 @@ function TerritoryGlyph({
   showRegion?: boolean;
   /** Arruamento desenhado a régua: só no mapa estratégico, nunca sobre o terreno. */
   showStreets?: boolean;
+  /** Na vista de SETOR o nome não pode vazar para o vizinho: prende o texto dentro
+   *  do recorte do setor em vez de apenas dentro do mundo. */
+  labelBounds?: { west: number; east: number } | undefined;
 }) {
   const owned = t.owner !== "neutro";
   const color = owned ? sideColor(t.owner as Side) : "oklch(0.74 0.025 85)";
@@ -4663,6 +4515,10 @@ function TerritoryGlyph({
   const claim = owned ? color : "oklch(0.7 0.02 85 / 0.34)";
   const breach = owned ? t.progress[t.owner === "blue" ? "red" : "blue"] : 0;
   const path = polygonPath(region);
+  // Fora do setor o marcador é recortado pelo clip; o TEXTO não pode ser puxado para
+  // dentro do recorte, senão nomes de M2–M5 aparecem sobre o mapa de M1.
+  const labelsOn =
+    showLabels && (!labelBounds || (t.x >= labelBounds.west && t.x <= labelBounds.east));
   return (
     <g>
       {/* REGIÃO: a ÁREA INTEIRA do território (polígono de Voronoi). A cor de posse
@@ -4823,7 +4679,7 @@ function TerritoryGlyph({
                   ))}
                 </g>
               )}
-              {showLabels && (
+              {labelsOn && (
                 <text
                   x={t.x}
                   y={t.y + t.radius * 0.98}
@@ -4843,7 +4699,7 @@ function TerritoryGlyph({
                   VILAREJO · {card.short}
                 </text>
               )}
-              {showLabels && owned && (
+              {labelsOn && owned && (
                 <>
                   <rect
                     x={t.x - barW / 2}
@@ -4877,7 +4733,7 @@ function TerritoryGlyph({
           color={color}
           scale={Math.max(0.8, Math.min(1.3, t.radius / 7))}
           force={force}
-          showForce={showLabels}
+          showForce={labelsOn}
         />
       )}
       {/* anel de progresso de captura */}
@@ -4894,7 +4750,7 @@ function TerritoryGlyph({
           transform={`rotate(-90 ${t.x} ${t.y})`}
         />
       )}
-      {showLabels && contested && (
+      {labelsOn && contested && (
         <text
           x={t.x}
           y={t.y - t.radius - 0.9}
@@ -4915,16 +4771,15 @@ function TerritoryGlyph({
       {/* NOME do território: ACIMA do marcador central (o nome do ponto de controle
           fica ABAIXO do dele, então os dois nunca se sobrepõem), preso dentro da área
           de manobra e com halo escuro para ler sobre qualquer terreno. */}
-      {showLabels &&
+      {labelsOn &&
         (() => {
-          const half = Math.min(t.name.length * 0.58, 17);
+          const half = Math.min(t.name.length * 0.82, 18);
           // O nome fica preso ao MARCADOR (não ao centroide do polígono): perto da borda
           // a célula de Voronoi é grande e o centroide cai longe, jogando o texto em cima
           // da base vizinha. Deslocamento fixo acima do marcador limpa a arte da base.
-          const lx = Math.max(
-            FIELD_MARGIN_X + half + 1,
-            Math.min(WORLD_W - FIELD_MARGIN_X - half - 1, t.x),
-          );
+          const lo = labelBounds ? labelBounds.west : FIELD_MARGIN_X;
+          const hi = labelBounds ? labelBounds.east : WORLD_W - FIELD_MARGIN_X;
+          const lx = Math.max(lo + half + 2, Math.min(hi - half - 2, t.x));
           const ly = Math.max(FIELD_MARGIN_Y + 2, t.y - Math.max(t.radius * 2.6, 14));
           return (
             <text
@@ -4947,7 +4802,7 @@ function TerritoryGlyph({
             </text>
           );
         })()}
-      {showLabels && !owned && (t.progress.blue > 0 || t.progress.red > 0) && (
+      {labelsOn && !owned && (t.progress.blue > 0 || t.progress.red > 0) && (
         <>
           <rect
             x={t.x - t.radius}
@@ -5002,7 +4857,7 @@ function ControlPointGlyph({
   const labelX = point.x + r * 1.2;
   const labelY = point.y + r * 0.45;
   return (
-    <g>
+    <g data-testid={`control-point-${point.id}`}>
       {/* ÁREA DE DOMÍNIO: anel tracejado que delimita o raio de captura. */}
       <circle
         cx={point.x}
@@ -5186,7 +5041,7 @@ function UnitGlyph({
   return (
     <g
       pointerEvents="none"
-      opacity={dim ? 0.55 : 1}
+      opacity={dim ? 0.72 : 1}
       data-unit={unit.id}
       data-model={unit.model}
       data-side={unit.side}
@@ -5194,6 +5049,7 @@ function UnitGlyph({
       data-y={unit.y.toFixed(2)}
       data-hero={unit.hero ? "true" : undefined}
       data-unmanned={unit.unmanned ? "true" : undefined}
+      data-view-scale={viewScale.toFixed(2)}
     >
       {/* BLINDADO VAZIO: anel tracejado e etiqueta. O veículo não anda nem atira até
           um fuzileiro do mesmo bloco chegar e assumir a tripulação. */}

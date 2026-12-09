@@ -270,6 +270,14 @@ export interface CameraFocus {
   zoom?: number;
 }
 
+/** Retângulo do MUNDO que deve caber inteiro no palco (vista de setor). */
+export interface WorldBounds {
+  west: number;
+  east: number;
+  north: number;
+  south: number;
+}
+
 export function cameraFor(
   w: number,
   h: number,
@@ -277,6 +285,7 @@ export function cameraFor(
   focus?: CameraFocus,
   clampFocus = true,
   hudTopInset = HUD_TOP_INSET,
+  fitBounds?: WorldBounds,
 ): Camera {
   const orient = orientationFor(w, h);
   // Giro no plano: uma leve diagonal (mundo X desce para a direita) dá profundidade à mesa,
@@ -303,9 +312,15 @@ export function cameraFor(
   const cy = visTop + visH / 2;
   // FOCO: o ponto do mundo que fica no centro do palco. Sem foco, o centro do mapa;
   // com zoom > 1 (seguir o chanceler / clique no minimapa), a câmera aproxima.
+  // VISTA DE SETOR: quando um retângulo é passado, ele manda no centro e no encaixe;
+  // o foco só serve para o zoom manual (pinça/roda).
   const zoom = Math.max(1, Math.min(4.5, focus?.zoom ?? 1));
-  const rawFx = focus?.x ?? WORLD_W / 2;
-  const rawFy = focus?.y ?? WORLD_H / 2;
+  const rawFx = fitBounds
+    ? (fitBounds.west + fitBounds.east) / 2
+    : (focus?.x ?? WORLD_W / 2);
+  const rawFy = fitBounds
+    ? (fitBounds.north + fitBounds.south) / 2
+    : (focus?.y ?? WORLD_H / 2);
   let fx = rawFx;
   let fy = rawFy;
   // Escala-base unitária: a matriz afim mapeia o campo centrado no FOCO.
@@ -329,22 +344,30 @@ export function cameraFor(
       originY: cy,
     };
   };
-  // Mede a projeção dos 4 cantos com escala 1 e resolve `s` para a mesa ocupar a área visível.
+  // Mede a projeção dos 4 cantos com escala 1 e resolve `s` para a área pedida ocupar
+  // a tela. Sem `fitBounds` é o mapa inteiro; com ele, é o SETOR — e aí o encaixe é
+  // "contain": o setor aparece INTEIRO, sem cortar topo/base, mesmo que sobre fundo
+  // nas laterais. O "cover" do mapa-múndi continua valendo para macro/tático.
   const unit = build(1);
-  const corners: Array<[number, number]> = [
-    [0, 0],
-    [WORLD_W, 0],
-    [0, WORLD_H],
-    [WORLD_W, WORLD_H],
-  ];
+  const corners: Array<[number, number]> = fitBounds
+    ? [
+        [fitBounds.west, fitBounds.north],
+        [fitBounds.east, fitBounds.north],
+        [fitBounds.west, fitBounds.south],
+        [fitBounds.east, fitBounds.south],
+      ]
+    : [
+        [0, 0],
+        [WORLD_W, 0],
+        [0, WORLD_H],
+        [WORLD_W, WORLD_H],
+      ];
   const proj = corners.map(([x, y]) => projectPoint(unit, x, y));
   const bw = Math.max(...proj.map((p) => p.x)) - Math.min(...proj.map((p) => p.x));
   const bh = Math.max(...proj.map((p) => p.y)) - Math.min(...proj.map((p) => p.y));
-  // ENCAIXE "COVER": a mesa cobre a área visível de fora a fora. `Math.max` escolhe a
-  // dimensão limitante e deixa a outra transbordar (cortada pelo palco). É o que elimina
-  // de vez as faixas cinzas em qualquer proporção de tela; `Math.min` (contain) deixava
-  // uma tira vazia sempre que a razão do palco não casava com a do mundo.
-  const fit = Math.max(w / bw, visH / bh) * 1.002;
+  const fit = fitBounds
+    ? Math.min(w / bw, visH / bh) * 0.985
+    : Math.max(w / bw, visH / bh) * 1.002;
   const scale = fit * zoom;
   // ENQUADRAMENTO: com zoom, o foco não pode sair do mundo — senão sobra uma faixa
   // preta enorme acima/abaixo da cidade. O centro desliza até a borda e o terreno
@@ -361,7 +384,7 @@ export function cameraFor(
   const viewW = (ca * w + (sa * visH) / ct) / scale;
   const viewH = (sa * w + (ca * visH) / ct) / scale;
   const clamp = (v: number, min: number, max: number) => Math.max(min, Math.min(max, v));
-  if (clampFocus) {
+  if (clampFocus && !fitBounds) {
     fx = viewW >= WORLD_W ? WORLD_W / 2 : clamp(rawFx, viewW / 2, WORLD_W - viewW / 2);
     fy = viewH >= WORLD_H ? WORLD_H / 2 : clamp(rawFy, viewH / 2, WORLD_H - viewH / 2);
   }
